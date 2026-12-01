@@ -16,7 +16,7 @@
     <div><p class="eyebrow">Usuarios conectados</p><strong data-connected-count>{{ $connectedUsers ?? 'No disponible' }}</strong></div>
     <div><p>Usuarios distintos con una sesión abierta que respondió en los últimos 2 minutos, incluidos administradores.</p>
         <small data-live-connection>Se actualiza automáticamente cada 15 segundos. Varias pestañas o dispositivos cuentan como un usuario.</small>
-        @if($connectedUsers === null)<p class="text-warning">Aplique la migración de presencia para habilitar el conteo.</p>@endif
+        @if(($connectedUsers ?? null) === null)<p class="text-warning">Aplique la migración de presencia para habilitar el conteo.</p>@endif
     </div>
 </section>
 
@@ -34,7 +34,7 @@
                         <td data-label="Última actividad"><time datetime="{{ $connectedUser['last_seen_at'] }}">{{ $connectedUser['last_seen_label'] }}</time></td>
                     </tr>
                 @empty
-                    <tr><td colspan="3">{{ $connectedUserList === null ? 'La lista no está disponible. Aplique la migración de presencia.' : 'No hay usuarios con actividad en los últimos 2 minutos.' }}</td></tr>
+                    <tr><td colspan="3">{{ ($connectedUserList ?? null) === null ? 'La lista no está disponible. Verifique que los archivos de mantenimiento y la estructura de presencia estén actualizados.' : 'No hay usuarios con actividad en los últimos 2 minutos.' }}</td></tr>
                 @endforelse
             </tbody>
         </table>

@@ -240,6 +240,36 @@ class SystemMaintenanceTest extends TestCase
         $this->postJson(route('system-maintenance.status'), ['include_connected_users' => true])->assertUnauthorized();
     }
 
+    public function test_maintenance_controls_remain_available_if_an_old_controller_does_not_supply_the_connected_list(): void
+    {
+        $this->app->instance(\App\Http\Controllers\SystemMaintenanceController::class,
+            new class extends \App\Http\Controllers\SystemMaintenanceController {
+                public function index(): \Illuminate\View\View
+                {
+                    $data = parent::index()->getData();
+                    unset($data['connectedUserList']);
+
+                    return view('maintenance.index', $data);
+                }
+            });
+        SystemSetting::create(['key' => SystemSetting::MAINTENANCE_MODE, 'value' => '1']);
+        $settings = SystemSetting::orderBy('key')->get()->toArray();
+        $admin = User::factory()->create(['role' => 'admin']);
+        $this->actingAs($admin)->get(route('system-maintenance.index'))->assertOk()
+            ->assertSee('La lista no está disponible.')
+            ->assertSee('Verifique que los archivos de mantenimiento y la estructura de presencia estén actualizados.')
+            ->assertSee('Habilitar sistema')->assertSee('id="maintenance-toggle-form"', false);
+        $this->assertSame($settings, SystemSetting::orderBy('key')->get()->toArray());
+        $this->assertTrue(SystemSetting::maintenanceEnabled());
+    }
+
+    public function test_an_available_but_empty_connected_list_does_not_suggest_a_missing_deployment(): void
+    {
+        $this->actingAs(User::factory()->create(['role' => 'admin']))->get(route('system-maintenance.index'))->assertOk()
+            ->assertSee('No hay usuarios con actividad en los últimos 2 minutos.')
+            ->assertDontSee('La lista no está disponible.')->assertSee('Bloquear sistema');
+    }
+
     public function test_live_status_remains_available_before_presence_migration_and_inactive_accounts_cannot_poll(): void
     {
         Schema::drop('user_presences');

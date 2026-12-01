@@ -18,7 +18,7 @@ class TemporaryMaintenanceController extends Controller
 
         abort_if(request()->has('nly'), 422, 'El parámetro correcto es only. Corrija la dirección antes de ejecutar el mantenimiento.');
 
-        abort_unless(in_array(request('only'), [null, '', 'cache', 'excel', 'permisos-beneficiarios', 'edicion-cruzada-grupos', 'periodos', 'indicadores-asociados', 'informes-servicios', 'mantenimiento-en-vivo', 'notificaciones', 'actualizacion-sia', 'actualizacion-informes', 'lugares-proyecto', 'actualizacion-buzon', 'indicadores-resumen', 'nacionalidad-beneficiarios', 'actualizacion-beneficiarios', 'actualizacion-buzon-registros', 'actualizacion-buzon-listados', 'actualizacion-buzon-publico', 'fecha-nacimiento-beneficiarios', 'actualizacion-buzon-registros-excel', 'codigos-resumen-por-proyecto', 'buzon-grupo-edad', 'exclusion-indicador-por-proyecto', 'correccion-paginacion-listados', 'excel-beneficiarios-listado'], true),
+        abort_unless(in_array(request('only'), [null, '', 'cache', 'excel', 'permisos-beneficiarios', 'edicion-cruzada-grupos', 'periodos', 'indicadores-asociados', 'informes-servicios', 'mantenimiento-en-vivo', 'notificaciones', 'actualizacion-sia', 'actualizacion-informes', 'lugares-proyecto', 'actualizacion-buzon', 'indicadores-resumen', 'nacionalidad-beneficiarios', 'actualizacion-beneficiarios', 'actualizacion-buzon-registros', 'actualizacion-buzon-listados', 'actualizacion-buzon-publico', 'fecha-nacimiento-beneficiarios', 'actualizacion-buzon-registros-excel', 'codigos-resumen-por-proyecto', 'buzon-grupo-edad', 'exclusion-indicador-por-proyecto', 'correccion-paginacion-listados', 'excel-beneficiarios-listado', 'usuarios-conectados'], true),
             422, 'Modo de mantenimiento no reconocido.');
         $permissionsOnly = request('only') === 'permisos-beneficiarios';
         $groupEditingOnly = request('only') === 'edicion-cruzada-grupos';
@@ -44,6 +44,20 @@ class TemporaryMaintenanceController extends Controller
         $projectIndicatorExclusionOnly = request('only') === 'exclusion-indicador-por-proyecto';
         $periodPaginationOnly = request('only') === 'correccion-paginacion-listados';
         $listNumberExcelOnly = request('only') === 'excel-beneficiarios-listado';
+        $connectedUsersOnly = request('only') === 'usuarios-conectados';
+        abort_if($connectedUsersOnly && request()->hasAny(['only_cache', 'import_excel', 'apply', 'decisions']),
+            422, 'El modo usuarios-conectados no se puede combinar con otras opciones.');
+        if ($connectedUsersOnly) {
+            foreach ($this->connectedUsersFiles() as $file) {
+                abort_unless($this->deploymentFileExists($file), 422, 'Suba el archivo '.$file.' antes de continuar.');
+            }
+            foreach ($this->connectedUsersMarkers() as $file => $markers) foreach ($markers as $marker) {
+                abort_unless($this->deploymentFileContains($file, $marker), 422,
+                    'Suba '.$file.' actualizado: falta sincronizar la lista de usuarios conectados. No se ejecutaron comandos.');
+            }
+            abort_unless($this->connectedUsersRuntimeAvailable(), 422,
+                'Este modo requiere UserPresence actualizado y la estructura de presencia ya instalada. No se ejecutaron comandos ni migraciones.');
+        }
         abort_if($listNumberExcelOnly && request()->hasAny(['only_cache', 'import_excel', 'apply', 'decisions']),
             422, 'El modo excel-beneficiarios-listado no se puede combinar con otras opciones.');
         abort_if($periodPaginationOnly && request()->hasAny(['only_cache', 'import_excel', 'apply', 'decisions']),
@@ -922,7 +936,7 @@ class TemporaryMaintenanceController extends Controller
         $includeExcel = $excelOnly || request()->boolean('import_excel');
 
         $selectedMigrations = match (true) {
-            $periodPaginationOnly || $listNumberExcelOnly => [],
+            $periodPaginationOnly || $listNumberExcelOnly || $connectedUsersOnly => [],
             $projectIndicatorExclusionOnly => [$projectIndicatorExclusionMigration],
             $buzonAgeGroupOnly => [$buzonAgeGroupMigration],
             $summaryProjectCodesOnly => [$summaryProjectCodesMigration],
@@ -1218,6 +1232,19 @@ class TemporaryMaintenanceController extends Controller
                 'Puede repetir este modo. Al finalizar recargue con Ctrl + F5, exporte un Excel y compare los números con Listados guardados. Pruebe también FUNDANA, Octubre 2026 y página 2 antes de retirar el mantenimiento manualmente.',
             ];
         }
+        if ($connectedUsersOnly) {
+            $results = [
+                'USUARIOS CONECTADOS EN MANTENIMIENTO: se comprueban la vista, el controlador, el modelo y los archivos de actualización automática, y se reconstruyen únicamente las cachés.',
+                'Corrige la desincronización que provoca Undefined variable $connectedUserList. La vista conserva los controles de mantenimiento aunque la lista no esté disponible.',
+                'La lista muestra nombre, rol y última actividad en hora de Venezuela. Incluye usuarios activos con una sesión que respondió en los últimos 2 minutos, una fila por usuario aunque tenga varias pestañas o dispositivos.',
+                'Se actualiza cada 15 segundos sin recargar la página. Solo los administradores pueden solicitar las identidades; los demás usuarios conservan únicamente el contador.',
+                'No se ejecutan migraciones, seeders, importaciones ni respaldos automáticos. No se modifican registros, beneficiarios, opiniones, listados, usuarios, sesiones, permisos ni asignaciones.',
+                'No se activa ni se cancela el mantenimiento. Se conservan bloqueos, avisos programados, períodos y cierres. No se cierran sesiones ni se envían avisos nuevos.',
+                'Este modo presupone la tabla user_presences ya instalada y no aplica otras actualizaciones pendientes del Excel o del Buzón. Puede repetirse sin cambiar los datos guardados.',
+                'Suba SystemMaintenanceController.php, UserPresence.php, la vista maintenance/index.blade.php, public/js/system-live-maintenance.js y public/css/system-maintenance.css además de este controlador. Limpiar caché no instala los archivos. No sobrescriba .env ni storage ni cambie APP_KEY.',
+                'Al finalizar recargue con Ctrl + F5 y abra Configuración, Mantenimiento. Revise la lista y su actualización automática antes de retirar el bloqueo manualmente.',
+            ];
+        }
         $exitCode = 1;
 
         try {
@@ -1264,6 +1291,31 @@ class TemporaryMaintenanceController extends Controller
         } catch (Throwable $exception) {
             return response('<pre>ERROR: '.e($exception->getMessage()).'</pre>', 500)->header('Cache-Control', 'no-store');
         }
+    }
+
+    protected function connectedUsersFiles(): array
+    {
+        return array_merge(['app/Http/Controllers/TemporaryMaintenanceController.php', 'routes/maintenance.php'],
+            array_keys($this->connectedUsersMarkers()));
+    }
+
+    protected function connectedUsersMarkers(): array
+    {
+        return [
+            'app/Http/Controllers/SystemMaintenanceController.php' => ['UserPresence::connectedUserList()', "'connectedUserList' =>", "'connected_user_list'", 'abort_if($includeUsers && ! $request->user()->isAdministrator(), 403)'],
+            'app/Models/UserPresence.php' => ['function connectedUserList(', 'MAX(last_seen_at)'],
+            'resources/views/maintenance/index.blade.php' => ['data-connected-users-list', '($connectedUserList ?? null) === null', '($connectedUsers ?? null) === null'],
+            'public/js/system-live-maintenance.js' => ['include_connected_users: true', 'connectedList.replaceChildren(fragment)', 'time.textContent = value'],
+            'public/css/system-maintenance.css' => ['.maintenance-users-table'],
+            'resources/views/layouts/app.blade.php' => ['js/system-live-maintenance.js'],
+        ];
+    }
+
+    protected function connectedUsersRuntimeAvailable(): bool
+    {
+        return is_callable([\App\Models\UserPresence::class, 'connectedUserList'])
+            && \Illuminate\Support\Facades\Schema::hasColumns('user_presences', ['session_hash', 'user_id', 'last_seen_at'])
+            && \Illuminate\Support\Facades\Schema::hasColumns('users', ['id', 'name', 'role', 'is_active']);
     }
 
     protected function listNumberExcelFiles(): array
