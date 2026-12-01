@@ -7,9 +7,13 @@
     <link rel="icon" href="{{ asset('favicon.ico') }}">
     <link rel="stylesheet" href="{{ asset('css/buzon-public.css') }}?v={{ filemtime(public_path('css/buzon-public.css')) }}">
     <link rel="stylesheet" href="{{ asset('css/buzon-feedback.css') }}?v={{ filemtime(public_path('css/buzon-feedback.css')) }}">
+    <link rel="stylesheet" href="{{ asset('css/buzon-appearance.css') }}?v={{ filemtime(public_path('css/buzon-appearance.css')) }}">
 </head>
 <body>
-<main class="public-buzon">
+@php
+    $isNna = $errors->publicBuzon->any() && old('age_group') === 'nna';
+@endphp
+<main @class(['public-buzon', 'buzon-appearance', 'buzon-nna' => $isNna]) data-buzon-appearance>
     <header><img src="{{ asset('icons/asonacop-app.png') }}" width="72" height="72" alt="ASONACOP"><div><p class="eyebrow">Opiniones, sugerencias y quejas</p><h1>Buzón</h1><p><strong>{{ $project->codigo }}</strong>@if($project->nombre_alias) — {{ $project->nombre_alias }}@endif</p></div></header>
     <section class="card">
         <p class="notice">Puede enviar su opinión sin iniciar sesión. Las sugerencias, comentarios y quejas pueden ser anónimos; las Solicitudes requieren nombre y teléfono. No incluya cédulas ni datos sensibles innecesarios. Esta información pertenece al Buzón y no registra beneficiarios.</p>
@@ -33,6 +37,7 @@
             <input type="hidden" name="submission_token" value="{{ $submissionToken }}">
             <div class="honeypot" aria-hidden="true"><label>Deje este campo vacío<input type="text" name="website" tabindex="-1" autocomplete="off"></label></div>
             @include('buzon.partials.demographic-radios', ['fieldName' => 'age_group', 'fieldLabel' => 'Grupo de edad', 'fieldOptions' => ['' => 'No indicado'] + $schema::AGE_GROUPS, 'fieldValue' => $value('age_group')])
+            @include('buzon.partials.child-banner', ['showChild' => $isNna])
             @include('buzon.partials.feedback-type', ['feedbackValue' => $value('feedback_type'), 'contactName' => $value('full_name'), 'contactPhone' => $value('phone'), 'contactReadOnly' => false])
             <div class="grid">
                 <label>Fecha de la opinión *<input type="date" name="opinion_date" value="{{ $value('opinion_date', today()->toDateString()) }}" max="{{ today()->toDateString() }}" required></label>
@@ -41,7 +46,7 @@
                 @include('buzon.partials.demographic-radios', ['fieldName' => 'gender', 'fieldLabel' => 'Género', 'fieldOptions' => ['' => 'No indicado'] + $schema::GENDERS, 'fieldValue' => $value('gender')])
                 <fieldset><legend>Discapacidad (opcional)</legend>@foreach($schema::DISABILITIES as $key => $label)<label class="choice"><input type="checkbox" name="disabilities[]" value="{{ $key }}" @checked(in_array($key, $disabilities, true))> {{ $label }}</label>@endforeach<small>No combine Ninguna con otra discapacidad.</small></fieldset>
                 @include('buzon.partials.demographic-radios', ['fieldName' => 'afro_descendant', 'fieldLabel' => 'Afrodescendiente', 'fieldOptions' => ['' => 'No indicado', 1 => 'Sí', 0 => 'No'], 'fieldValue' => $value('afro_descendant')])
-                <fieldset class="full"><legend>¿Cómo se sintió con la actividad? *</legend>@foreach($schema::OPINIONS as $key => $label)<label class="choice"><input type="radio" name="opinion" value="{{ $key }}" @checked($value('opinion') === $key) required> {{ $label }}</label>@endforeach</fieldset>
+                <fieldset class="full buzon-opinions"><legend>¿Cómo se sintió con la actividad? *</legend>@foreach($schema::OPINIONS as $key => $label)<label class="choice"><input type="radio" name="opinion" value="{{ $key }}" @checked($value('opinion') === $key) required> @include('buzon.partials.opinion-face', ['faceValue' => $key]) {{ $label }}</label>@endforeach</fieldset>
                 <label class="full">Comentario, sugerencia, queja o solicitud<textarea name="comment" rows="5" maxlength="10000">{{ $value('comment') }}</textarea></label>
                 <label class="full">¿Qué podemos hacer para mejorar?<textarea name="improvement" rows="4" maxlength="10000">{{ $value('improvement') }}</textarea><small>Complete al menos uno de los dos campos de texto.</small></label>
             </div>
@@ -52,6 +57,7 @@
     <footer>ASONACOP · Buzón de opiniones. Este enlace no permite consultar opiniones anteriores.</footer>
 </main>
 <script src="{{ asset('js/buzon-feedback.js') }}?v={{ filemtime(public_path('js/buzon-feedback.js')) }}" defer></script>
+<script src="{{ asset('js/buzon-appearance.js') }}?v={{ filemtime(public_path('js/buzon-appearance.js')) }}" defer></script>
 <script src="{{ asset('js/buzon-public-submit.js') }}?v={{ filemtime(public_path('js/buzon-public-submit.js')) }}" defer></script>
 </body>
 </html>

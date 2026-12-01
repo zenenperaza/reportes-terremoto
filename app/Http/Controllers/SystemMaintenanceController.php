@@ -19,10 +19,12 @@ class SystemMaintenanceController extends Controller
     public function index(): View
     {
         $state = SystemSetting::maintenanceState();
+        $connectedUserList = UserPresence::connectedUserList();
 
         return view('maintenance.index', [
             'maintenanceEnabled' => $state['enabled'], 'maintenanceState' => $state,
-            'connectedUsers' => UserPresence::connectedCount(),
+            'connectedUsers' => $connectedUserList?->count(),
+            'connectedUserList' => $connectedUserList,
         ]);
     }
 
@@ -71,12 +73,18 @@ class SystemMaintenanceController extends Controller
 
     public function status(Request $request): JsonResponse
     {
+        $includeUsers = $request->boolean('include_connected_users');
+        abort_if($includeUsers && ! $request->user()->isAdministrator(), 403);
         UserPresence::heartbeat($request);
+        $connectedUserList = $includeUsers ? UserPresence::connectedUserList() : null;
         $payload = SystemSetting::maintenanceState() + [
             'server_now' => now()->utc()->toIso8601String(),
             'administrator' => $request->user()->isAdministrator(),
-            'connected_users' => UserPresence::connectedCount(),
+            'connected_users' => $includeUsers ? $connectedUserList?->count() : UserPresence::connectedCount(),
         ];
+        if ($includeUsers) {
+            $payload['connected_user_list'] = $connectedUserList;
+        }
 
         return response()->json($payload + \App\Support\SystemNotifications::pending($request->user()))
             ->header('Cache-Control', 'private, no-store');

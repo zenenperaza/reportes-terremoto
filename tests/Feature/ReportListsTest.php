@@ -130,4 +130,37 @@ class ReportListsTest extends TestCase
             $this->getJson(route('reports.lists', $invalid))->assertUnprocessable();
         }
     }
+
+    public function test_real_pagination_links_keep_october_project_and_other_filters_after_an_empty_period_placeholder(): void
+    {
+        $expected = [];
+        for ($i = 0; $i < 41; $i++) {
+            $expected[] = $this->listing(['reporting_period' => '2026-10', 'report_date' => '2026-10-25', 'place_name' => 'Listado de octubre'])->id;
+        }
+        $filters = ['project_ids' => [$this->own->proyecto_id], 'reporting_period' => ['', '2026-10'], 'reported' => '0',
+            'state_id' => [$this->own->state_id], 'from' => '2026-10-25', 'to' => '2026-10-25', 'user_id' => $this->actor->id, 'q' => 'Listado de octubre'];
+        $url = route('reports.lists', $filters);
+        $seen = [];
+        for ($page = 1; $page <= 3; $page++) {
+            $response = $this->get($url)->assertOk()->assertSessionHasNoErrors();
+            $rows = $response->viewData('reports');
+            $this->assertSame(41, $rows->total());
+            $this->assertSame($page, $rows->currentPage());
+            $this->assertCount($page === 3 ? 1 : 20, $rows);
+            $seen = array_merge($seen, $rows->modelKeys());
+            if ($page === 3) break;
+            $url = $rows->nextPageUrl();
+            $response->assertSee(e($url), false);
+            parse_str(parse_url($url, PHP_URL_QUERY), $query);
+            $this->assertSame(['2026-10'], $query['reporting_period']);
+            foreach (array_diff_key($filters, ['reporting_period' => true]) as $key => $value) {
+                $this->assertSame(is_array($value) ? array_map('strval', $value) : (string) $value, $query[$key]);
+            }
+        }
+        $this->assertSame(array_reverse($expected), $seen);
+        $this->get($rows->previousPageUrl())->assertOk()->assertViewHas('reports', fn ($rows) => $rows->currentPage() === 2);
+        $this->get(route('reports.lists', array_replace($filters, ['reporting_period' => [1 => '2026-10'], 'page' => 2])))
+            ->assertOk()->assertSessionHasNoErrors()->assertViewHas('reports', fn ($rows) => $rows->total() === 41 && $rows->currentPage() === 2);
+        $this->assertSame(46, Report::count(), 'Browsing never creates, merges or removes lists.');
+    }
 }

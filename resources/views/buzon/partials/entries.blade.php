@@ -18,10 +18,11 @@
     <section class="content-card"><p>Formularios recibidos</p><strong>{{ number_format($counts->sum()) }}</strong></section>
     @foreach($schema::OPINIONS as $value => $label)<section class="content-card"><p>{{ $label }}</p><strong>{{ number_format($counts[$value] ?? 0) }}</strong></section>@endforeach
 </div>
-<section class="content-card">
+<section class="content-card buzon-data-table-card">
     <h2>{{ $publicOnly ? 'Opiniones recibidas por enlace externo' : 'Opiniones registradas' }}</h2><p class="muted">Cada fila es un formulario del Buzón. No representa personas únicas y no se suma al informe de beneficiarios. Los totales corresponden a los filtros aplicados.</p>
+    <p class="muted buzon-table-help" id="buzon-table-help">En pantallas pequeñas, pulse el signo + junto a la fecha para ver los demás datos y las acciones de la opinión.</p>
     <p id="buzon-export-status" class="muted" role="status" hidden></p>
-    <div class="table-wrap"><table id="buzon-table" class="buzon-table display" style="width:100%" data-url="{{ route($entriesRoute) }}" data-filters="{{ json_encode($filters) }}" data-can-export="{{ auth()->user()->can('exportar buzon') ? '1' : '0' }}"><thead><tr><th>Fecha de opinión</th><th>Proyecto</th><th>Lugar</th><th>Opinión</th><th>Retroalimentación</th><th>Nombre</th><th>Usuario</th><th>Origen</th><th>Grupo de edad</th><th>Acciones</th></tr></thead><tbody>
+    <div class="table-wrap buzon-data-table-wrap"><table id="buzon-table" class="buzon-table display" style="width:100%" aria-describedby="buzon-table-help" data-url="{{ route($entriesRoute) }}" data-filters="{{ json_encode($filters) }}" data-can-export="{{ auth()->user()->can('exportar buzon') ? '1' : '0' }}"><thead><tr><th>Fecha de opinión</th><th>Proyecto</th><th>Lugar</th><th>Opinión</th><th>Retroalimentación</th><th>Nombre</th><th>Usuario</th><th>Origen</th><th>Grupo de edad</th><th>Acciones</th></tr></thead><tbody>
         @forelse($entries as $entry)<tr>
             <td>{{ $entry->opinion_date->format('d/m/Y') }}</td><td><strong>{{ $entry->proyecto->codigo }}</strong><br>{{ $entry->proyecto->nombre_alias ?: $entry->proyecto->descripcion }}</td>
             <td>{{ $entry->place_name }}</td><td>{{ $schema::OPINIONS[$entry->opinion] }}</td><td>{{ $schema::FEEDBACK_TYPES[$entry->feedback_type] }}</td>

@@ -110,7 +110,10 @@ class BeneficiaryExcelExportTest extends TestCase
             $this->assertSame('Período', $worksheet->getCell('Y1')->getValue());
             $this->assertSame('Octubre 2026', $worksheet->getCell('Y2')->getValue());
             $this->assertSame(DataType::TYPE_STRING, $worksheet->getCell('Y2')->getDataType());
-            $this->assertSame('A1:AE1', $worksheet->getAutoFilter()->getRange());
+            $this->assertSame('A1:AF1', $worksheet->getAutoFilter()->getRange());
+            $this->assertSame('Número de listado', $worksheet->getCell('AC1')->getValue());
+            $this->assertSame($report->id, $worksheet->getCell('AC2')->getValue());
+            $this->assertSame(DataType::TYPE_NUMERIC, $worksheet->getCell('AC2')->getDataType());
             $this->assertSame('Código del Indicador Resumen', $worksheet->getCell('L1')->getValue());
             $this->assertSame('00015', $worksheet->getCell('L2')->getValue());
             $this->assertSame(DataType::TYPE_STRING, $worksheet->getCell('L2')->getDataType());
@@ -119,7 +122,7 @@ class BeneficiaryExcelExportTest extends TestCase
             $this->assertSame(12, $worksheet->getCell('P2')->getValue());
             $this->assertSame(DataType::TYPE_NUMERIC, $worksheet->getCell('P2')->getDataType());
             $this->assertSame('Mujer', $worksheet->getCell('Q2')->getValue());
-            foreach (['AC' => ['Código de estado', 'VE24'], 'AD' => ['Código de municipio', 'VE2401'], 'AE' => ['Código de parroquia', 'VE240101']] as $column => [$header, $value]) {
+            foreach (['AD' => ['Código de estado', 'VE24'], 'AE' => ['Código de municipio', 'VE2401'], 'AF' => ['Código de parroquia', 'VE240101']] as $column => [$header, $value]) {
                 $this->assertSame($header, $worksheet->getCell($column.'1')->getValue());
                 $this->assertSame($value, $worksheet->getCell($column.'2')->getValue());
                 $this->assertSame(DataType::TYPE_STRING, $worksheet->getCell($column.'2')->getDataType());
@@ -228,7 +231,7 @@ class BeneficiaryExcelExportTest extends TestCase
         $report = $this->reportWithNationalIds($admin);
         $this->actingAs($admin);
         $sheet = $this->exportWorksheet(['reported' => '']);
-        $this->assertSame('AE', $sheet->getHighestDataColumn());
+        $this->assertSame('AF', $sheet->getHighestDataColumn());
         $this->assertSame('', (string) $sheet->getCell('L2')->getValue());
         $this->assertSame('000987654', $sheet->getCell('Z2')->getValue());
         $this->assertSame('', (string) $sheet->getCell('Z3')->getValue());
@@ -249,11 +252,19 @@ class BeneficiaryExcelExportTest extends TestCase
             $report->beneficiaries()->first()->update(['full_name' => 'PERSONA NO AUTORIZADA', 'birth_date' => '2013-04-05']);
             $this->actingAs($user);
             $sheet = $this->exportWorksheet(['reported' => '', 'include_national_id' => '1', 'is_admin' => '1']);
-            $this->assertSame('AB', $sheet->getHighestDataColumn());
-            $this->assertSame('A1:AB1', $sheet->getAutoFilter()->getRange());
+            $this->assertSame('AC', $sheet->getHighestDataColumn());
+            $this->assertSame('A1:AC1', $sheet->getAutoFilter()->getRange());
             $this->assertSame('Período', $sheet->getCell('Y1')->getValue());
             $this->assertSame('Código del Indicador Resumen', $sheet->getCell('L1')->getValue());
-            foreach (['Z' => ['Código de estado', 'TEST'], 'AA' => ['Código de municipio', 'TEST01'], 'AB' => ['Código de parroquia', 'TEST0101']] as $column => [$header, $code]) {
+            $this->assertSame('Número de listado', $sheet->getCell('Z1')->getValue());
+            $listNumbers = \App\Models\Beneficiary::pluck('report_id', 'id');
+            for ($row = 2; $row <= $sheet->getHighestDataRow(); $row++) {
+                $beneficiaryId = $sheet->getCell('A'.$row)->getValue();
+                if ($beneficiaryId === null) continue;
+                $this->assertSame($listNumbers[$beneficiaryId], $sheet->getCell('Z'.$row)->getValue());
+                $this->assertSame(DataType::TYPE_NUMERIC, $sheet->getCell('Z'.$row)->getDataType());
+            }
+            foreach (['AA' => ['Código de estado', 'TEST'], 'AB' => ['Código de municipio', 'TEST01'], 'AC' => ['Código de parroquia', 'TEST0101']] as $column => [$header, $code]) {
                 $this->assertSame($header, $sheet->getCell($column.'1')->getValue());
                 $this->assertSame($code, $sheet->getCell($column.'2')->getValue());
             }
@@ -287,7 +298,7 @@ class BeneficiaryExcelExportTest extends TestCase
             $this->assertSame($stateFilter === null ? 5 : ($stateFilter === $state->id ? 2 : 4), $sheet->getHighestDataRow());
             for ($row = 2; $row <= $sheet->getHighestDataRow(); $row++) {
                 $other = (int) $sheet->getCell('A'.$row)->getValue() === $otherPerson->id;
-                foreach (['AC' => $other ? '02' : '01', 'AD' => $other ? '0201' : '0101', 'AE' => $other ? '020101' : '010101'] as $column => $code) {
+                foreach (['AD' => $other ? '02' : '01', 'AE' => $other ? '0201' : '0101', 'AF' => $other ? '020101' : '010101'] as $column => $code) {
                     $this->assertSame($code, $sheet->getCell($column.$row)->getValue());
                     $this->assertSame(DataType::TYPE_STRING, $sheet->getCell($column.$row)->getDataType());
                     $this->assertSame('@', $sheet->getStyle($column.$row)->getNumberFormat()->getFormatCode());
@@ -304,10 +315,40 @@ class BeneficiaryExcelExportTest extends TestCase
         $this->assertSame('Código del Indicador Resumen', $sheet->getCell('L1')->getValue());
         $this->assertSame('Nombre y apellido', $sheet->getCell('AA1')->getValue());
         $this->assertSame('Fecha de nacimiento', $sheet->getCell('AB1')->getValue());
-        $this->assertSame('Código de estado', $sheet->getCell('AC1')->getValue());
-        $this->assertSame('Código de municipio', $sheet->getCell('AD1')->getValue());
-        $this->assertSame('Código de parroquia', $sheet->getCell('AE1')->getValue());
-        $this->assertSame('A1:AE1', $sheet->getAutoFilter()->getRange());
+        $this->assertSame('Número de listado', $sheet->getCell('AC1')->getValue());
+        $this->assertSame('Código de estado', $sheet->getCell('AD1')->getValue());
+        $this->assertSame('Código de municipio', $sheet->getCell('AE1')->getValue());
+        $this->assertSame('Código de parroquia', $sheet->getCell('AF1')->getValue());
+        $this->assertSame('A1:AF1', $sheet->getAutoFilter()->getRange());
+    }
+
+    public function test_list_number_identifies_the_original_report_on_every_row_and_preserves_period_filters(): void
+    {
+        $admin = User::factory()->create(['role' => 'admin']);
+        $october = $this->reportWithNationalIds($admin);
+        $november = $this->reportWithNationalIds($admin);
+        $november->update(['reporting_period' => '2026-11']);
+        $expected = \App\Models\Beneficiary::pluck('report_id', 'id')->all();
+        $this->actingAs($admin);
+
+        foreach ([['', 6], ['2026-10', 3], ['2026-11', 3], [['2026-10', '2026-11'], 6], ['2026-09', 0]] as [$periods, $count]) {
+            $sheet = $this->exportWorksheet(['reported' => '', 'reporting_period' => $periods]);
+            $this->assertSame('Número de listado', $sheet->getCell('AC1')->getValue());
+            $this->assertEquals(22, $sheet->getColumnDimension('AC')->getWidth());
+            $rows = 0;
+            for ($row = 2; $row <= $sheet->getHighestDataRow(); $row++) {
+                $beneficiaryId = $sheet->getCell('A'.$row)->getValue();
+                if ($beneficiaryId === null) continue;
+                $this->assertSame($expected[$beneficiaryId], $sheet->getCell('AC'.$row)->getValue());
+                $this->assertSame(DataType::TYPE_NUMERIC, $sheet->getCell('AC'.$row)->getDataType());
+                $this->assertSame('0', $sheet->getStyle('AC'.$row)->getNumberFormat()->getFormatCode());
+                $rows++;
+            }
+            $this->assertSame($count, $rows);
+        }
+        $this->assertDatabaseCount('reports', 2);
+        $this->assertSame(3, $october->beneficiaries()->count());
+        $this->assertSame(3, $november->beneficiaries()->count());
     }
 
     public function test_admin_export_includes_complete_name_and_real_birth_date_without_guessing_missing_values(): void
@@ -333,8 +374,8 @@ class BeneficiaryExcelExportTest extends TestCase
         $this->assertSame('', (string) $sheet->getCell('AB4')->getValue());
         $this->assertEquals(35, $sheet->getColumnDimension('AA')->getWidth());
         $this->assertEquals(18, $sheet->getColumnDimension('AB')->getWidth());
-        $this->assertSame('A1:AE1', $sheet->getAutoFilter()->getRange());
-        $this->assertSame('Código de parroquia', $sheet->getCell('AE1')->getValue());
+        $this->assertSame('A1:AF1', $sheet->getAutoFilter()->getRange());
+        $this->assertSame('Código de parroquia', $sheet->getCell('AF1')->getValue());
         $this->assertSame(3, $report->beneficiaries()->count());
 
         $empty = $this->exportWorksheet(['reported' => '', 'reporting_period' => ['2026-09']]);

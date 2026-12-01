@@ -206,15 +206,16 @@ class PublicBuzonTest extends TestCase
         $dom = new \DOMDocument;
         @$dom->loadHTML('<?xml encoding="UTF-8">'.$page->getContent());
         $xpath = new \DOMXPath($dom);
-        $this->assertSame(9, $xpath->query('//table[contains(@class,"buzon-table")]/thead/tr/th')->length);
+        $this->assertSame(10, $xpath->query('//table[contains(@class,"buzon-table")]/thead/tr/th')->length);
         foreach (['INTERNO', 'EXTERNO'] as $source) {
             $row = $xpath->query('//table[contains(@class,"buzon-table")]/tbody/tr[td[3]="LUGAR_'.$source.'"]')->item(0);
             $this->assertNotNull($row);
             $cells = $xpath->query('./td', $row);
-            $this->assertSame(9, $cells->length);
+            $this->assertSame(10, $cells->length);
             $this->assertSame('PARTICIPANTE_'.$source, trim($cells->item(5)->textContent));
             $this->assertStringContainsString('RESPONSABLE_INTERNO', $cells->item(6)->textContent);
             $this->assertSame($source === 'EXTERNO' ? 'Enlace externo' : 'Interno', trim($cells->item(7)->textContent));
+            $this->assertSame('No indicado', trim($cells->item(8)->textContent));
             if ($source === 'EXTERNO') {
                 $this->assertStringContainsString('Externo (sin usuario)', $cells->item(6)->textContent);
                 $this->assertStringContainsString('Responsable del enlace:', $cells->item(6)->textContent);

@@ -1,7 +1,7 @@
 @extends('layouts.app')
 @section('title', 'Mantenimiento del sistema | SIA')
 @push('styles')
-<link rel="stylesheet" href="{{ asset('css/system-maintenance.css') }}">
+<link rel="stylesheet" href="{{ asset('css/system-maintenance.css') }}?v={{ filemtime(public_path('css/system-maintenance.css')) }}">
 @endpush
 @section('content')
 <section class="page-heading">
@@ -17,6 +17,27 @@
     <div><p>Usuarios distintos con una sesión abierta que respondió en los últimos 2 minutos, incluidos administradores.</p>
         <small data-live-connection>Se actualiza automáticamente cada 15 segundos. Varias pestañas o dispositivos cuentan como un usuario.</small>
         @if($connectedUsers === null)<p class="text-warning">Aplique la migración de presencia para habilitar el conteo.</p>@endif
+    </div>
+</section>
+
+<section class="content-card maintenance-users" aria-labelledby="maintenance-users-title">
+    <h2 id="maintenance-users-title">Quiénes están conectados</h2>
+    <p class="muted">Una fila por usuario. La última actividad se muestra en hora de Venezuela.</p>
+    <div class="maintenance-users-wrap">
+        <table class="maintenance-users-table">
+            <thead><tr><th scope="col">Usuario</th><th scope="col">Rol</th><th scope="col">Última actividad</th></tr></thead>
+            <tbody data-connected-users-list>
+                @forelse($connectedUserList ?? [] as $connectedUser)
+                    <tr>
+                        <td data-label="Usuario">{{ $connectedUser['name'] }}</td>
+                        <td data-label="Rol">{{ $connectedUser['role'] }}</td>
+                        <td data-label="Última actividad"><time datetime="{{ $connectedUser['last_seen_at'] }}">{{ $connectedUser['last_seen_label'] }}</time></td>
+                    </tr>
+                @empty
+                    <tr><td colspan="3">{{ $connectedUserList === null ? 'La lista no está disponible. Aplique la migración de presencia.' : 'No hay usuarios con actividad en los últimos 2 minutos.' }}</td></tr>
+                @endforelse
+            </tbody>
+        </table>
     </div>
 </section>
 

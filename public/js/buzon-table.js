@@ -57,13 +57,19 @@ document.addEventListener('DOMContentLoaded', function () {
             customize(doc) {doc.defaultStyle.fontSize = 8; doc.styles.tableHeader.fontSize = 9; doc.pageMargins = [20, 25, 20, 25];}},
     ] : [];
 
+    const detailsRenderer = DataTable.Responsive?.renderer?.listHiddenNodes?.();
     const table = new DataTable(element, {
         serverSide: true, processing: true, searchDelay: 450, pageLength: 20, lengthMenu: [20, 50, 100], order: [[0, 'desc']], orderMulti: false,
-        responsive: {details: {type: 'inline', target: 0}}, autoWidth: false,
+        responsive: {details: {type: 'inline', target: 0, ...(detailsRenderer ? {renderer: detailsRenderer} : {})}}, autoWidth: true,
         ajax: {url: element.dataset.url, data(data) {Object.assign(data, filters);}},
         columns: [...fields.map(field => ({data: field, render: DataTable.render.text()})), {data: 'actions', orderable: false, searchable: false}],
-        columnDefs: [{targets: 0, className: 'all', responsivePriority: 1}, {targets: 1, responsivePriority: 2},
-            {targets: 9, responsivePriority: 3}, {targets: 6, orderable: false}],
+        columnDefs: [{targets: 0, className: 'all buzon-date-cell', responsivePriority: 1},
+            {targets: 1, className: 'buzon-project-cell', responsivePriority: 2},
+            {targets: 9, className: 'buzon-actions-cell', responsivePriority: 3},
+            {targets: 5, className: 'buzon-person-cell', responsivePriority: 4},
+            {targets: 4, responsivePriority: 5}, {targets: 3, responsivePriority: 6},
+            {targets: 2, responsivePriority: 7}, {targets: 8, responsivePriority: 8},
+            {targets: 7, responsivePriority: 9}, {targets: 6, className: 'buzon-user-cell', orderable: false, responsivePriority: 10}],
         layout: {topStart: buttons.length ? ['pageLength', {buttons}] : 'pageLength', topEnd: 'search', bottomStart: 'info', bottomEnd: 'paging'},
         language: {processing: 'Consultando opiniones…', search: 'Buscar:', lengthMenu: 'Mostrar _MENU_ opiniones',
             info: 'Mostrando _START_ a _END_ de _TOTAL_ opiniones', infoEmpty: 'No hay opiniones registradas',

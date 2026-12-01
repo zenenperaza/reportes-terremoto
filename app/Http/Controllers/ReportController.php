@@ -135,7 +135,8 @@ class ReportController extends Controller
         // Each saved Report already is a list. Never regroup or merge historical loads.
         $reports = $query->with(['proyecto', 'indicadorProyecto.indicador', 'activity', 'user'])
             ->withCount('beneficiaries')->withCount(['beneficiaries as unreported_beneficiaries_count' => fn (Builder $people) => $people->whereNull('reported_at')])
-            ->latest('created_at')->latest('id')->paginate(20)->withQueryString();
+            ->latest('created_at')->latest('id')->paginate(20)->withQueryString()
+            ->appends(['reporting_period' => ReportPeriod::selection($request->input('reporting_period'))]);
         $visible = $request->user()->constrainVisibleReports(Report::query());
 
         return view('reports.lists', [

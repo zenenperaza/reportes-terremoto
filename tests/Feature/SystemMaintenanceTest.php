@@ -180,11 +180,74 @@ class SystemMaintenanceTest extends TestCase
         $this->postJson(route('system-maintenance.status'))->assertUnauthorized();
     }
 
+    public function test_connected_list_deduplicates_users_and_shows_latest_activity_only_to_administrators(): void
+    {
+        $this->travelTo(\Illuminate\Support\Carbon::parse('2026-11-27T16:00:00Z'));
+        $admin = User::factory()->create(['role' => 'admin', 'name' => 'Administración']);
+        $reporter = User::factory()->create(['role' => 'reporter', 'name' => '<b>Persona de prueba</b>']);
+        $coordinator = User::factory()->create(['role' => 'coordinator', 'name' => 'Coordinación']);
+        $stale = User::factory()->create(['name' => 'OLD_PRIVATE']);
+        $inactive = User::factory()->create(['is_active' => false, 'name' => 'INACTIVE_PRIVATE']);
+        $deleted = User::factory()->create(['name' => 'DELETED_PRIVATE']);
+        $deleted->delete();
+        foreach (['device1' => [$reporter, 100], 'device2' => [$reporter, 30], 'boundary' => [$coordinator, 120],
+            'old' => [$stale, 121], 'inactive' => [$inactive, 0], 'deleted' => [$deleted, 0]] as $session => [$user, $age]) {
+            DB::table('user_presences')->insert(['session_hash' => hash('sha256', $session), 'user_id' => $user->id, 'last_seen_at' => now()->subSeconds($age)]);
+        }
+
+        $list = UserPresence::connectedUserList();
+        $this->assertCount(2, $list);
+        $this->assertSame(UserPresence::connectedCount(), $list->count());
+        $row = $list->firstWhere('id', $reporter->id);
+        $this->assertSame('Registrador', $row['role']);
+        $this->assertSame('2026-11-27T15:59:30+00:00', $row['last_seen_at']);
+        $this->assertSame('27/11/2026 11:59:30', $row['last_seen_label']);
+        $this->assertSame(['id', 'name', 'role', 'last_seen_at', 'last_seen_label'], array_keys($row));
+
+        $this->actingAs($admin)->get(route('system-maintenance.index'))->assertOk()
+            ->assertSee('Quiénes están conectados')->assertSee('&lt;b&gt;Persona de prueba&lt;/b&gt;', false)
+            ->assertDontSee('<b>Persona de prueba</b>', false)->assertSee('Coordinación')
+            ->assertDontSee('OLD_PRIVATE')->assertDontSee('INACTIVE_PRIVATE')->assertDontSee('DELETED_PRIVATE');
+        $this->postJson(route('system-maintenance.status'), ['include_connected_users' => true])->assertOk()
+            ->assertHeader('Cache-Control', 'no-store, private')
+            ->assertJsonPath('connected_users', 3)->assertJsonCount(3, 'connected_user_list')
+            ->assertDontSee('session_hash')->assertDontSee($reporter->email)->assertDontSee('OLD_PRIVATE');
+        $this->postJson(route('system-maintenance.status'))->assertOk()->assertJsonMissingPath('connected_user_list');
+
+        $this->travel(121)->seconds();
+        $this->assertCount(0, UserPresence::connectedUserList());
+        $this->postJson(route('system-maintenance.status'), ['include_connected_users' => true])->assertOk()
+            ->assertJsonPath('connected_users', 1)->assertJsonCount(1, 'connected_user_list')
+            ->assertJsonPath('connected_user_list.0.id', $admin->id);
+    }
+
+    public function test_connected_user_identities_are_not_exposed_to_other_roles_or_guests_even_during_maintenance(): void
+    {
+        $admin = User::factory()->create(['role' => 'admin']);
+        DB::table('user_presences')->insert(['session_hash' => hash('sha256', 'private-admin'), 'user_id' => $admin->id, 'last_seen_at' => now()]);
+        foreach (['reporter', 'coordinator'] as $role) {
+            $user = User::factory()->create(['role' => $role]);
+            $this->actingAs($user)->postJson(route('system-maintenance.status'))->assertOk()
+                ->assertJsonMissingPath('connected_user_list')->assertDontSee($admin->name);
+            $this->postJson(route('system-maintenance.status'), ['include_connected_users' => true])->assertForbidden();
+            $this->get(route('system-maintenance.index'))->assertForbidden();
+        }
+        SystemSetting::create(['key' => SystemSetting::MAINTENANCE_MODE, 'value' => '1']);
+        $this->postJson(route('system-maintenance.status'), ['include_connected_users' => true])->assertForbidden();
+        $this->actingAs($admin)->postJson(route('system-maintenance.status'), ['include_connected_users' => true])->assertOk()
+            ->assertJsonPath('enabled', true)->assertJsonFragment(['name' => $admin->name]);
+        $this->post(route('logout'))->assertRedirect();
+        $this->postJson(route('system-maintenance.status'), ['include_connected_users' => true])->assertUnauthorized();
+    }
+
     public function test_live_status_remains_available_before_presence_migration_and_inactive_accounts_cannot_poll(): void
     {
         Schema::drop('user_presences');
         $this->actingAs(User::factory()->create(['role' => 'admin']))->postJson(route('system-maintenance.status'))
             ->assertOk()->assertJsonPath('connected_users', null);
+        $this->postJson(route('system-maintenance.status'), ['include_connected_users' => true])->assertOk()
+            ->assertJsonPath('connected_user_list', null)->assertJsonPath('connected_users', null);
+        $this->get(route('system-maintenance.index'))->assertOk()->assertSee('La lista no está disponible.');
         $this->actingAs(User::factory()->create(['role' => 'reporter', 'is_active' => false]))
             ->post(route('system-maintenance.status'))->assertRedirect(route('login'));
     }

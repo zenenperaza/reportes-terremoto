@@ -10,6 +10,7 @@
     const message = notice.querySelector('[data-live-message]');
     const countdown = notice.querySelector('[data-live-countdown]');
     const connection = document.querySelector('[data-live-connection]');
+    const connectedList = administrator ? document.querySelector('[data-connected-users-list]') : null;
     let state = null;
     let offset = 0;
     let pending = false;
@@ -24,6 +25,38 @@
         const banner = !notice.hidden ? notice : oldBanner && !oldBanner.hidden ? oldBanner : null;
         document.body.classList.toggle('has-maintenance-banner', !!banner);
         document.body.style.setProperty('--maintenance-banner-height', banner ? Math.ceil(banner.getBoundingClientRect().height) + 'px' : '0px');
+    }
+
+    function renderConnectedUsers(payload) {
+        if (!connectedList || !Object.hasOwn(payload, 'connected_user_list')) return;
+        const users = payload.connected_user_list;
+        if (users !== null && !Array.isArray(users)) return;
+        const fragment = document.createDocumentFragment();
+        (users || []).forEach(user => {
+            const row = document.createElement('tr');
+            [['Usuario', user.name], ['Rol', user.role], ['Última actividad', user.last_seen_label]].forEach(([label, value], index) => {
+                const cell = document.createElement('td');
+                cell.dataset.label = label;
+                if (index === 2) {
+                    const time = document.createElement('time');
+                    time.dateTime = user.last_seen_at;
+                    time.textContent = value;
+                    cell.appendChild(time);
+                } else cell.textContent = value;
+                row.appendChild(cell);
+            });
+            fragment.appendChild(row);
+        });
+        if (!users?.length) {
+            const row = document.createElement('tr');
+            const cell = document.createElement('td');
+            cell.colSpan = 3;
+            cell.textContent = users === null ? 'La lista no está disponible. Aplique la migración de presencia.'
+                : 'No hay usuarios con actividad en los últimos 2 minutos.';
+            row.appendChild(cell);
+            fragment.appendChild(row);
+        }
+        connectedList.replaceChildren(fragment);
     }
 
     function render() {
@@ -86,7 +119,9 @@
         try {
             const response = await fetch(notice.dataset.statusUrl, {
                 method: 'POST', credentials: 'same-origin', cache: 'no-store', signal: controller.signal,
-                headers: {'Accept': 'application/json', 'X-CSRF-TOKEN': token.content}
+                headers: {'Accept': 'application/json', 'X-CSRF-TOKEN': token.content,
+                    ...(connectedList ? {'Content-Type': 'application/json'} : {})},
+                ...(connectedList ? {body: JSON.stringify({include_connected_users: true})} : {})
             });
             if ([401, 403, 419].includes(response.status)) { stopped = true; throw new Error('session'); }
             if (!response.ok) throw new Error('connection');
@@ -95,12 +130,13 @@
                 || !Number.isFinite(Date.parse(payload.server_now))
                 || (payload.scheduled && !Number.isFinite(Date.parse(payload.starts_at)))) throw new Error('response');
             state = payload;
+            renderConnectedUsers(payload);
             offset = Date.parse(payload.server_now) - Date.now();
             if (connection) connection.textContent = 'Actualizado: ' + new Date().toLocaleTimeString('es-VE') + ' · cada 15 segundos.';
             render();
             document.dispatchEvent(new CustomEvent('sia:maintenance-state', {detail: payload}));
         } catch (error) {
-            if (connection) connection.textContent = stopped ? 'La sesión expiró. Ingrese nuevamente para actualizar el conteo.' : 'Sin conexión: el último conteo puede estar desactualizado. Reintentando…';
+            if (connection) connection.textContent = stopped ? 'La sesión expiró. Ingrese nuevamente para actualizar los usuarios conectados.' : 'Sin conexión: los últimos datos de usuarios conectados pueden estar desactualizados. Reintentando…';
             // Do not navigate, reload forms, unlock the system or clear a prior warning.
         } finally {
             clearTimeout(timeout);

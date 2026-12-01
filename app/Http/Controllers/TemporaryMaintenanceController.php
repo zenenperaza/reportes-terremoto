@@ -18,7 +18,7 @@ class TemporaryMaintenanceController extends Controller
 
         abort_if(request()->has('nly'), 422, 'El parámetro correcto es only. Corrija la dirección antes de ejecutar el mantenimiento.');
 
-        abort_unless(in_array(request('only'), [null, '', 'cache', 'excel', 'permisos-beneficiarios', 'edicion-cruzada-grupos', 'periodos', 'indicadores-asociados', 'informes-servicios', 'mantenimiento-en-vivo', 'notificaciones', 'actualizacion-sia', 'actualizacion-informes', 'lugares-proyecto', 'actualizacion-buzon', 'indicadores-resumen', 'nacionalidad-beneficiarios', 'actualizacion-beneficiarios', 'actualizacion-buzon-registros', 'actualizacion-buzon-listados', 'actualizacion-buzon-publico', 'fecha-nacimiento-beneficiarios', 'actualizacion-buzon-registros-excel', 'codigos-resumen-por-proyecto', 'buzon-grupo-edad', 'exclusion-indicador-por-proyecto'], true),
+        abort_unless(in_array(request('only'), [null, '', 'cache', 'excel', 'permisos-beneficiarios', 'edicion-cruzada-grupos', 'periodos', 'indicadores-asociados', 'informes-servicios', 'mantenimiento-en-vivo', 'notificaciones', 'actualizacion-sia', 'actualizacion-informes', 'lugares-proyecto', 'actualizacion-buzon', 'indicadores-resumen', 'nacionalidad-beneficiarios', 'actualizacion-beneficiarios', 'actualizacion-buzon-registros', 'actualizacion-buzon-listados', 'actualizacion-buzon-publico', 'fecha-nacimiento-beneficiarios', 'actualizacion-buzon-registros-excel', 'codigos-resumen-por-proyecto', 'buzon-grupo-edad', 'exclusion-indicador-por-proyecto', 'correccion-paginacion-listados', 'excel-beneficiarios-listado'], true),
             422, 'Modo de mantenimiento no reconocido.');
         $permissionsOnly = request('only') === 'permisos-beneficiarios';
         $groupEditingOnly = request('only') === 'edicion-cruzada-grupos';
@@ -42,6 +42,30 @@ class TemporaryMaintenanceController extends Controller
         $summaryProjectCodesOnly = request('only') === 'codigos-resumen-por-proyecto';
         $buzonAgeGroupOnly = request('only') === 'buzon-grupo-edad';
         $projectIndicatorExclusionOnly = request('only') === 'exclusion-indicador-por-proyecto';
+        $periodPaginationOnly = request('only') === 'correccion-paginacion-listados';
+        $listNumberExcelOnly = request('only') === 'excel-beneficiarios-listado';
+        abort_if($listNumberExcelOnly && request()->hasAny(['only_cache', 'import_excel', 'apply', 'decisions']),
+            422, 'El modo excel-beneficiarios-listado no se puede combinar con otras opciones.');
+        abort_if($periodPaginationOnly && request()->hasAny(['only_cache', 'import_excel', 'apply', 'decisions']),
+            422, 'El modo correccion-paginacion-listados no se puede combinar con otras opciones.');
+        if ($periodPaginationOnly || $listNumberExcelOnly) {
+            foreach ($listNumberExcelOnly ? $this->listNumberExcelFiles() : $this->periodPaginationFiles() as $file) {
+                abort_unless($this->deploymentFileExists($file), 422, 'Suba el archivo '.$file.' antes de continuar.');
+            }
+            abort_unless($this->deploymentFileContains('app/Http/Controllers/ReportController.php',
+                "->appends(['reporting_period' => ReportPeriod::selection("), 422,
+                'Suba ReportController actualizado: falta normalizar los períodos en los enlaces de paginación.');
+            abort_unless($this->periodPaginationRuntimeAvailable(), 422,
+                'Suba app/Support/ReportPeriod.php actualizado: falta la validación de períodos con índices numéricos discontinuos.');
+        }
+        if ($listNumberExcelOnly) {
+            foreach ($this->listNumberExcelMarkers() as $file => $markers) foreach ($markers as $marker) {
+                abort_unless($this->deploymentFileContains($file, $marker), 422,
+                    'Suba '.$file.' actualizado: falta la columna Número de listado y su vínculo con el listado original.');
+            }
+            abort_unless($this->listNumberExcelRuntimeAvailable(), 422,
+                'Este modo requiere PhpSpreadsheet y la estructura de beneficiarios con report_id y birth_date ya instalada. No se ejecutaron comandos.');
+        }
         abort_if($projectIndicatorExclusionOnly && request()->hasAny(['only_cache', 'import_excel', 'apply', 'decisions']),
             422, 'El modo exclusion-indicador-por-proyecto no se puede combinar con otras opciones.');
         abort_if($buzonAgeGroupOnly && request()->hasAny(['only_cache', 'import_excel', 'apply', 'decisions']),
@@ -898,6 +922,7 @@ class TemporaryMaintenanceController extends Controller
         $includeExcel = $excelOnly || request()->boolean('import_excel');
 
         $selectedMigrations = match (true) {
+            $periodPaginationOnly || $listNumberExcelOnly => [],
             $projectIndicatorExclusionOnly => [$projectIndicatorExclusionMigration],
             $buzonAgeGroupOnly => [$buzonAgeGroupMigration],
             $summaryProjectCodesOnly => [$summaryProjectCodesMigration],
@@ -1169,6 +1194,30 @@ class TemporaryMaintenanceController extends Controller
                 'Suba todos los archivos modificados y nuevos, no solo este controlador. No sobrescriba .env ni storage ni cambie APP_KEY. Al finalizar recargue con Ctrl + F5 y pruebe la exclusión independiente, el filtro de un solo día y los formularios del Buzón antes de retirar el mantenimiento manualmente.',
             ];
         }
+        if ($periodPaginationOnly) {
+            $results = [
+                'CORRECCIÓN DE PAGINACIÓN DE LISTADOS: se comprueban los archivos actualizados y se reconstruyen únicamente las cachés.',
+                'Al consultar listados por proyecto y período, los enlaces de las páginas siguientes eliminan el período vacío y renumeran la selección. Se conservan los demás filtros.',
+                'También se aceptan las direcciones anteriores con períodos en índices numéricos discontinuos. Se mantiene la validación de períodos, el máximo de 240 entradas y el rechazo de estructuras inválidas.',
+                'No se ejecutan migraciones, seeders, importaciones ni respaldos automáticos. No se modifican registros, beneficiarios, opiniones, permisos, proyectos, períodos ni cierres.',
+                'No se activa ni se cancela el mantenimiento; se conservan los bloqueos y avisos programados. Este modo no instala otras actualizaciones pendientes del Buzón ni del sistema.',
+                'Suba app/Support/ReportPeriod.php y app/Http/Controllers/ReportController.php además de este controlador. Limpiar caché no instala los archivos. No sobrescriba .env ni storage ni cambie APP_KEY.',
+                'Puede repetir este modo. Al finalizar recargue con Ctrl + F5 y pruebe FUNDANA, Octubre 2026 y las páginas 2 y siguientes antes de retirar el mantenimiento manualmente.',
+            ];
+        }
+        if ($listNumberExcelOnly) {
+            $results = [
+                'EXCEL DE BENEFICIARIOS CON NÚMERO DE LISTADO Y PAGINACIÓN: se comprueban los archivos y la estructura previa, y se reconstruyen únicamente las cachés.',
+                'El Excel incluye Número de listado en cada beneficiario, antes de los tres códigos geográficos. Corresponde al número original que aparece en Listados guardados, no al ID del beneficiario ni al número de fila.',
+                'Se conservan filtros, exclusiones por proyecto y permisos. Los datos personales siguen limitados a administradores. No se unen listados ni se multiplican beneficiarios.',
+                'Incluye la corrección de paginación: al navegar entre páginas se conservan proyecto, período y demás filtros, sin el error provocado por el período vacío. Las direcciones anteriores con índices discontinuos siguen funcionando.',
+                'No se ejecutan migraciones, seeders, importaciones ni respaldos automáticos. No se crean, eliminan ni modifican registros, beneficiarios, opiniones, asignaciones, permisos, períodos ni cierres.',
+                'No se activa ni se cancela el mantenimiento; se conservan los bloqueos y avisos programados. Este modo no instala otras actualizaciones pendientes del Buzón ni de usuarios conectados.',
+                'Presupone las actualizaciones anteriores del servidor, incluida birth_date. No ejecuta todas las migraciones pendientes.',
+                'Suba app/Http/Controllers/BeneficiaryReportController.php, app/Http/Controllers/ReportController.php y app/Support/ReportPeriod.php además de este controlador. Limpiar caché no instala el código. No sobrescriba .env ni storage ni cambie APP_KEY.',
+                'Puede repetir este modo. Al finalizar recargue con Ctrl + F5, exporte un Excel y compare los números con Listados guardados. Pruebe también FUNDANA, Octubre 2026 y página 2 antes de retirar el mantenimiento manualmente.',
+            ];
+        }
         $exitCode = 1;
 
         try {
@@ -1215,6 +1264,41 @@ class TemporaryMaintenanceController extends Controller
         } catch (Throwable $exception) {
             return response('<pre>ERROR: '.e($exception->getMessage()).'</pre>', 500)->header('Cache-Control', 'no-store');
         }
+    }
+
+    protected function listNumberExcelFiles(): array
+    {
+        return array_merge($this->periodPaginationFiles(), array_keys($this->listNumberExcelMarkers()));
+    }
+
+    protected function listNumberExcelMarkers(): array
+    {
+        return ['app/Http/Controllers/BeneficiaryReportController.php' => [
+            'Número de listado', 'export_reports.id as report_id', '$values[] = $beneficiary->report_id;',
+            '0, 15, $listingColumnIndex',
+        ]];
+    }
+
+    protected function listNumberExcelRuntimeAvailable(): bool
+    {
+        return class_exists(\PhpOffice\PhpSpreadsheet\Spreadsheet::class)
+            && class_exists(\PhpOffice\PhpSpreadsheet\Writer\Xlsx::class)
+            && \Illuminate\Support\Facades\Schema::hasColumns('beneficiaries', ['id', 'report_id', 'birth_date'])
+            && \Illuminate\Support\Facades\Schema::hasColumn('reports', 'id');
+    }
+
+    protected function periodPaginationFiles(): array
+    {
+        return ['app/Http/Controllers/TemporaryMaintenanceController.php', 'routes/maintenance.php',
+            'app/Support/ReportPeriod.php', 'app/Http/Controllers/ReportController.php', 'resources/views/reports/lists.blade.php'];
+    }
+
+    protected function periodPaginationRuntimeAvailable(): bool
+    {
+        $rules = ['reporting_period' => \App\Support\ReportPeriod::rules()];
+        return \Illuminate\Support\Facades\Validator::make(['reporting_period' => [1 => '2026-10']], $rules)->passes()
+            && \Illuminate\Support\Facades\Validator::make(['reporting_period' => ['invalid' => '2026-10']], $rules)->fails()
+            && \Illuminate\Support\Facades\Validator::make(['reporting_period' => ['2026-13']], $rules)->fails();
     }
 
     protected function projectIndicatorExclusionFiles(): array

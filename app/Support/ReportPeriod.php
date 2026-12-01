@@ -51,11 +51,16 @@ class ReportPeriod
         // Accept existing single-period URLs as well as the new multiple selector.
         return ['nullable', function (string $attribute, mixed $value, \Closure $fail): void {
             $values = is_array($value) ? $value : [$value];
-            if (!array_is_list($values) || count($values) > 240) {
+            if (count($values) > 240) {
                 $fail('Seleccione como máximo 240 períodos válidos.');
                 return;
             }
-            foreach ($values as $period) {
+            // Pagination omits null placeholders but preserves numeric indexes (e.g. [1 => '2026-10']).
+            foreach ($values as $index => $period) {
+                if (!is_int($index) || $index < 0) {
+                    $fail('Seleccione períodos válidos.');
+                    return;
+                }
                 if ($period === null || $period === '') continue;
                 if (!is_string($period) || !preg_match('/^(?:[0-9]{4}-(?:0[1-9]|1[0-2])|unassigned)$/', $period)) {
                     $fail('Seleccione períodos válidos.');

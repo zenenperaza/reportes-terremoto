@@ -60,6 +60,16 @@ class BuzonPublicManagementTest extends TestCase
         $this->assertSame($link, PublicBuzonLink::url($this->project, $this->actor));
     }
 
+    public function test_both_consultation_pages_use_the_responsive_table_container_and_details_help(): void
+    {
+        foreach (['buzon.index', 'buzon.public.index'] as $route) {
+            $this->get(route($route))->assertOk()->assertSee('buzon-data-table-card')
+                ->assertSee('buzon-data-table-wrap')->assertSee('id="buzon-table-help"', false)
+                ->assertSee('aria-describedby="buzon-table-help"', false)
+                ->assertSee('vendor/datatables/dataTables.responsive.min.js')->assertSee('js/buzon-table.js');
+        }
+    }
+
     public function test_public_html_counts_and_pagination_only_include_visible_external_entries(): void
     {
         $this->get(route('buzon.public.index'))->assertOk()->assertViewHas('counts', fn ($counts) => (int) $counts->sum() === 2)

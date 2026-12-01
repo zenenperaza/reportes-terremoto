@@ -2,6 +2,7 @@
 @section('title', ($readOnly ? 'Opinión registrada' : ($entry->exists ? 'Editar opinión' : 'Registrar opinión')).' | Buzón')
 @push('styles')<link rel="stylesheet" href="{{ asset('css/buzon.css') }}?v={{ filemtime(public_path('css/buzon.css')) }}">@endpush
 @push('styles')<link rel="stylesheet" href="{{ asset('css/buzon-feedback.css') }}?v={{ filemtime(public_path('css/buzon-feedback.css')) }}">@endpush
+@push('styles')<link rel="stylesheet" href="{{ asset('css/buzon-appearance.css') }}?v={{ filemtime(public_path('css/buzon-appearance.css')) }}">@endpush
 @section('content')
 @php
     $schema = \App\Models\BuzonEntry::class;
@@ -14,7 +15,9 @@
     };
     $selectedDisabilities = $readOnly ? ($entry->disabilities ?? []) : old('disabilities', session()->hasOldInput() ? [] : ($entry->disabilities ?? []));
     $selectedDisabilities = is_array($selectedDisabilities) ? $selectedDisabilities : [];
+    $isNna = $formValue('age_group', $entry->age_group) === 'nna';
 @endphp
+<div @class(['buzon-appearance', 'buzon-nna' => $isNna]) data-buzon-appearance>
 <section class="page-heading"><div><p class="eyebrow">{{ $schema::INDICATOR_NAME }}</p><h1>{{ $readOnly ? 'Opinión registrada' : ($entry->exists ? 'Editar opinión' : 'Registrar opinión') }}</h1><p class="muted">Registro de sugerencias, comentarios, quejas y solicitudes · {{ $schema::INDICATOR_CODE }}</p></div>
     <div class="buzon-entry-actions">
         @if($listing && ! $entry->exists)<a class="button button-secondary" href="{{ route('buzon.create', ['proyecto_id' => $selectedProject]) }}">Iniciar nuevo listado</a>@endif
@@ -30,6 +33,7 @@
         @if($entry->exists) @method('PUT')<input type="hidden" name="version" value="{{ $formValue('version', $entry->version) }}">@endif
         <fieldset @disabled($readOnly) class="buzon-fieldset">
             @include('buzon.partials.demographic-radios', ['fieldName' => 'age_group', 'fieldLabel' => 'Grupo de edad', 'fieldOptions' => ['' => 'No indicado'] + $schema::AGE_GROUPS, 'fieldValue' => $formValue('age_group', $entry->age_group)])
+            @include('buzon.partials.child-banner', ['showChild' => $isNna])
             @include('buzon.partials.feedback-type', ['feedbackValue' => $formValue('feedback_type', $entry->feedback_type), 'contactName' => $formValue('full_name', $entry->full_name), 'contactPhone' => $formValue('phone', $entry->phone), 'contactReadOnly' => $readOnly])
             @unless($readOnly)
                 <section class="buzon-data-voice" aria-labelledby="buzon-voice-title" data-buzon-dictation>
@@ -58,7 +62,7 @@
                 @include('buzon.partials.demographic-radios', ['fieldName' => 'gender', 'fieldLabel' => 'Género', 'fieldOptions' => ['' => 'No indicado'] + $schema::GENDERS, 'fieldValue' => $formValue('gender', $entry->gender)])
                 <fieldset class="buzon-options"><legend>Discapacidad (opcional)</legend>@foreach($schema::DISABILITIES as $value => $label)<label><input type="checkbox" name="disabilities[]" value="{{ $value }}" @checked(in_array($value, $selectedDisabilities, true))> {{ $label }}</label>@endforeach<small>No combine «Ninguna» con otra discapacidad.</small></fieldset>
                 @include('buzon.partials.demographic-radios', ['fieldName' => 'afro_descendant', 'fieldLabel' => 'Afrodescendiente', 'fieldOptions' => ['' => 'No indicado', 1 => 'Sí', 0 => 'No'], 'fieldValue' => $formValue('afro_descendant', $entry->afro_descendant === null ? '' : (int) $entry->afro_descendant)])
-                <fieldset class="span-two buzon-options buzon-opinions"><legend>¿Cómo se sintió con la actividad? *</legend>@foreach($schema::OPINIONS as $value => $label)<label><input type="radio" name="opinion" value="{{ $value }}" @checked($formValue('opinion', $entry->opinion) === $value) required> {{ $label }}</label>@endforeach</fieldset>
+                <fieldset class="span-two buzon-options buzon-opinions"><legend>¿Cómo se sintió con la actividad? *</legend>@foreach($schema::OPINIONS as $value => $label)<label><input type="radio" name="opinion" value="{{ $value }}" @checked($formValue('opinion', $entry->opinion) === $value) required> @include('buzon.partials.opinion-face', ['faceValue' => $value]) {{ $label }}</label>@endforeach</fieldset>
                 @foreach(['comment' => ['Comentario, sugerencia, queja o solicitud', 'Dictar comentario', 5], 'improvement' => ['¿Qué podemos hacer para mejorar?', 'Dictar mejora', 4]] as $field => [$label, $buttonLabel, $rows])
                     <div class="span-two buzon-dictation-field">
                         <div class="buzon-voice-toolbar">
@@ -91,7 +95,9 @@
         </section>
     @endif
 @endif
+</div>
 @endsection
 @push('scripts')<script src="{{ asset('js/buzon.js') }}?v={{ filemtime(public_path('js/buzon.js')) }}"></script>@endpush
 @push('scripts')<script src="{{ asset('js/buzon-feedback.js') }}?v={{ filemtime(public_path('js/buzon-feedback.js')) }}"></script>@endpush
+@push('scripts')<script src="{{ asset('js/buzon-appearance.js') }}?v={{ filemtime(public_path('js/buzon-appearance.js')) }}"></script>@endpush
 @unless($readOnly) @push('scripts')<script src="{{ asset('js/buzon-voice-data.js') }}?v={{ filemtime(public_path('js/buzon-voice-data.js')) }}"></script><script src="{{ asset('js/buzon-dictation.js') }}?v={{ filemtime(public_path('js/buzon-dictation.js')) }}"></script>@endpush @endunless

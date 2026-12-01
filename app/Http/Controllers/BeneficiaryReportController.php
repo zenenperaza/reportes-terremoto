@@ -154,6 +154,8 @@ class BeneficiaryReportController extends Controller
         if ($includePersonalData) {
             array_push($headers, 'Cédula', 'Nombre y apellido', 'Fecha de nacimiento');
         }
+        $listingColumnIndex = count($headers);
+        $headers[] = 'Número de listado';
         $dateColumns = [14 => 'dd/mm/yyyy', 21 => 'dd/mm/yyyy', 22 => 'dd/mm/yyyy hh:mm'];
         if ($includePersonalData) $dateColumns[array_search('Fecha de nacimiento', $headers, true)] = 'dd/mm/yyyy';
         $summaryCodeColumn = Coordinate::stringFromColumnIndex(array_search('Código del Indicador Resumen', $headers, true) + 1);
@@ -183,6 +185,7 @@ class BeneficiaryReportController extends Controller
         if ($includePersonalData) {
             array_push($widths, 20, 35, 18);
         }
+        $widths[] = 22;
         array_push($widths, 18, 22, 22);
         foreach ($widths as $index => $width) {
             $worksheet->getColumnDimension(Coordinate::stringFromColumnIndex($index + 1))->setWidth($width);
@@ -221,12 +224,13 @@ class BeneficiaryReportController extends Controller
             if ($includePersonalData) {
                 array_push($values, $beneficiary->national_id, $beneficiary->full_name, $this->excelDate($beneficiary->birth_date));
             }
+            $values[] = $beneficiary->report_id;
             array_push($values, $beneficiary->state_code, $beneficiary->municipality_code, $beneficiary->parish_code);
 
             foreach ($values as $index => $value) {
                 $cell = Coordinate::stringFromColumnIndex($index + 1).$rowNumber;
 
-                if (in_array($index, [0, 15], true) && $value !== null && $value !== '') {
+                if (in_array($index, [0, 15, $listingColumnIndex], true) && $value !== null && $value !== '') {
                     $worksheet->setCellValue($cell, (int) $value);
                 } elseif (in_array($index, [6, 7], true) && $value !== null && $value !== '') {
                     $worksheet->setCellValue($cell, (float) $value);
@@ -249,6 +253,8 @@ class BeneficiaryReportController extends Controller
         if ($includePersonalData) {
             $worksheet->getStyle("Z2:Z{$lastDataRow}")->getNumberFormat()->setFormatCode('@');
         }
+        $listingColumn = Coordinate::stringFromColumnIndex($listingColumnIndex + 1);
+        $worksheet->getStyle("{$listingColumn}2:{$listingColumn}{$lastDataRow}")->getNumberFormat()->setFormatCode('0');
         $worksheet->getStyle("{$summaryCodeColumn}2:{$summaryCodeColumn}{$lastDataRow}")->getNumberFormat()->setFormatCode('@');
         // Geographic codes are identifiers, not numbers: preserve leading zeros.
         $worksheet->getStyle("{$locationCodeFirstColumn}2:{$lastColumn}{$lastDataRow}")->getNumberFormat()->setFormatCode('@');
@@ -566,7 +572,7 @@ class BeneficiaryReportController extends Controller
             ->leftJoin('indicadores as export_indicators', 'export_indicator_projects.indicador_id', '=', 'export_indicators.id')
             ->leftJoin('users as export_users', 'export_reports.user_id', '=', 'export_users.id')
             ->select([
-                'beneficiaries.id as beneficiary_id', 'beneficiaries.age', 'beneficiaries.sex',
+                'beneficiaries.id as beneficiary_id', 'export_reports.id as report_id', 'beneficiaries.age', 'beneficiaries.sex',
                 'beneficiaries.phone', 'beneficiaries.disability', 'beneficiaries.ethnicity',
                 'beneficiaries.pregnant_lactating', 'beneficiaries.is_recurrent', 'beneficiaries.reported_at',
                 'beneficiaries.created_at as beneficiary_created_at', 'export_states.name as state_name',

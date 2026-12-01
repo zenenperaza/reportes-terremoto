@@ -4,7 +4,7 @@ const fs = require('node:fs');
 const vm = require('node:vm');
 
 const fields = ['opinion_date', 'project', 'place_name', 'opinion', 'feedback_type', 'full_name', 'user_name', 'origin', 'age_group'];
-function harness({canExport = true, rows = [], ok = true} = {}) {
+function harness({canExport = true, rows = [], ok = true, responsiveAvailable = true} = {}) {
     let config, delegated, savedBody, done = 0, disabled = 0, enabled = 0, accepted = false;
     const requests = [];
     const status = {hidden: true, textContent: ''};
@@ -16,6 +16,7 @@ function harness({canExport = true, rows = [], ok = true} = {}) {
         search: () => 'older search', order: () => [[0, 'desc']]};
     function DataTable(target, options) {assert.equal(target, element); config = options; return table;}
     DataTable.render = {text: () => value => String(value).replaceAll('<', '&lt;')};
+    if (responsiveAvailable) DataTable.Responsive = {renderer: {listHiddenNodes: () => 'move-real-nodes'}};
     const nativeAction = function (event, dt, node, options, resolve) {
         const data = {body: [['only the visible page']]};
         options.exportOptions.customizeData(data);
@@ -40,6 +41,10 @@ test('server pagination, responsive layout, search and local fallback are config
     assert.equal(h.config.processing, true);
     assert.equal(h.config.pageLength, 20);
     assert.equal(h.config.responsive.details.target, 0);
+    assert.equal(h.config.autoWidth, true);
+    assert.equal(h.config.responsive.details.renderer, 'move-real-nodes');
+    assert.equal(h.config.columnDefs[0].className, 'all buzon-date-cell');
+    assert.equal(h.config.columnDefs.find(column => column.targets === 9).responsivePriority, 3);
     assert.equal(h.config.layout.topEnd, 'search');
     const request = {};
     h.config.ajax.data(request);
@@ -72,6 +77,15 @@ test('Excel fetches ALL matches, carries filters and latest search, and protects
     assert.equal(options.cache, 'no-store');
     assert.equal(h.enabled, 1);
     assert.equal(h.done, 1);
+});
+
+test('an unavailable responsive extension does not break the basic table or delete confirmation', () => {
+    const h = harness({responsiveAvailable: false});
+    assert.equal(h.config.serverSide, true);
+    assert.equal(h.config.responsive.details.renderer, undefined);
+    let prevented = false;
+    h.submit({target: {closest: () => ({dataset: {}})}, defaultPrevented: false, preventDefault() {prevented = true;}});
+    assert.equal(prevented, true);
 });
 
 test('PDF keeps literal text without interpreting HTML and uses landscape A3', async () => {

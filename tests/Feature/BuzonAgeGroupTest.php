@@ -58,7 +58,12 @@ class BuzonAgeGroupTest extends TestCase
         auth()->logout();
         $public = $this->get($url)->assertOk();
         foreach ([$internal, $public] as $page) {
+            $page->assertSee('css/buzon-appearance.css')->assertSee('js/buzon-appearance.js');
             $xpath = $this->xpath($page->getContent());
+            $this->assertSame(1, $xpath->query('//*[@data-buzon-appearance]')->length);
+            $this->assertSame(0, $xpath->query('//*[@data-buzon-appearance and contains(@class,"buzon-nna")]')->length);
+            $this->assertSame(1, $xpath->query('//*[@data-buzon-child-banner and @hidden]')->length);
+            $this->assertSame(3, $xpath->query('//*[contains(@class,"buzon-opinion-face") and @aria-hidden="true"]')->length);
             $this->assertSame(3, $xpath->query('//input[@type="radio" and @name="age_group"]')->length);
             $this->assertSame(0, $xpath->query('//input[@name="age_group" and @required]')->length);
             $this->assertSame(1, $xpath->query('//input[@name="age_group" and @value="" and @checked]')->length);
@@ -69,6 +74,8 @@ class BuzonAgeGroupTest extends TestCase
         $this->actingAs($this->actor);
         foreach (['buzon.edit', 'buzon.show'] as $route) {
             $xpath = $this->xpath($this->get(route($route, $entry))->assertOk()->getContent());
+            $this->assertSame(1, $xpath->query('//*[@data-buzon-appearance and contains(@class,"buzon-nna")]')->length);
+            $this->assertSame(0, $xpath->query('//*[@data-buzon-child-banner and @hidden]')->length);
             $this->assertSame(1, $xpath->query('//input[@name="age_group" and @value="nna" and @checked]')->length);
             $this->assertSame('age_group', $xpath->query('//form[@data-buzon-entry]//input[not(@type="hidden")]')->item(0)->getAttribute('name'));
         }
@@ -188,5 +195,26 @@ class BuzonAgeGroupTest extends TestCase
         $this->assertNull($legacy->fresh()->age_group);
         $this->assertSame(12, $legacy->fresh()->age);
         $this->assertDatabaseCount('buzon_entries', 1);
+    }
+
+    public function test_internal_and_public_validation_errors_preserve_the_nna_theme_and_written_content(): void
+    {
+        $payload = $this->payload(['age_group' => 'nna', 'feedback_type' => 'request', 'comment' => 'Texto conservado']);
+        $url = route('buzon.create');
+        $this->from($url)->post(route('buzon.store'), $payload)->assertRedirect($url)->assertSessionHasErrors(['full_name', 'phone']);
+        $page = $this->get($url)->assertOk()->assertSee('Texto conservado');
+        $xpath = $this->xpath($page->getContent());
+        $this->assertSame(1, $xpath->query('//*[@data-buzon-appearance and contains(@class,"buzon-nna")]')->length);
+        $this->assertSame(0, $xpath->query('//*[@data-buzon-child-banner and @hidden]')->length);
+        $public = PublicBuzonLink::url($this->project, $this->actor);
+        auth()->logout();
+        unset($payload['proyecto_id']);
+        $payload['submission_token'] = Str::random(64);
+        $this->from($public)->post($public, $payload)->assertRedirect($public)->assertSessionHasErrors(['full_name', 'phone'], null, 'publicBuzon');
+        $xpath = $this->xpath($this->get($public)->assertOk()->assertSee('Texto conservado')->getContent());
+        $this->assertSame(1, $xpath->query('//*[@data-buzon-appearance and contains(@class,"buzon-nna")]')->length);
+        $this->assertSame(0, $xpath->query('//*[@data-buzon-child-banner and @hidden]')->length);
+        $this->assertSame(1, $xpath->query('//input[@name="full_name" and @required]')->length);
+        $this->assertSame(1, $xpath->query('//input[@name="phone" and @required]')->length);
     }
 }
