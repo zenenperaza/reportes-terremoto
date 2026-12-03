@@ -18,7 +18,7 @@ class TemporaryMaintenanceController extends Controller
 
         abort_if(request()->has('nly'), 422, 'El parámetro correcto es only. Corrija la dirección antes de ejecutar el mantenimiento.');
 
-        abort_unless(in_array(request('only'), [null, '', 'cache', 'excel', 'permisos-beneficiarios', 'edicion-cruzada-grupos', 'periodos', 'indicadores-asociados', 'informes-servicios', 'mantenimiento-en-vivo', 'notificaciones', 'actualizacion-sia', 'actualizacion-informes', 'lugares-proyecto', 'actualizacion-buzon', 'indicadores-resumen', 'nacionalidad-beneficiarios', 'actualizacion-beneficiarios', 'actualizacion-buzon-registros', 'actualizacion-buzon-listados', 'actualizacion-buzon-publico', 'fecha-nacimiento-beneficiarios', 'actualizacion-buzon-registros-excel', 'codigos-resumen-por-proyecto', 'buzon-grupo-edad', 'exclusion-indicador-por-proyecto', 'correccion-paginacion-listados', 'excel-beneficiarios-listado', 'usuarios-conectados'], true),
+        abort_unless(in_array(request('only'), [null, '', 'cache', 'excel', 'permisos-beneficiarios', 'edicion-cruzada-grupos', 'periodos', 'indicadores-asociados', 'informes-servicios', 'mantenimiento-en-vivo', 'notificaciones', 'actualizacion-sia', 'actualizacion-informes', 'lugares-proyecto', 'actualizacion-buzon', 'indicadores-resumen', 'nacionalidad-beneficiarios', 'actualizacion-beneficiarios', 'actualizacion-buzon-registros', 'actualizacion-buzon-listados', 'actualizacion-buzon-publico', 'fecha-nacimiento-beneficiarios', 'actualizacion-buzon-registros-excel', 'codigos-resumen-por-proyecto', 'buzon-grupo-edad', 'exclusion-indicador-por-proyecto', 'correccion-paginacion-listados', 'excel-beneficiarios-listado', 'usuarios-conectados', 'buzon-exportacion-completa'], true),
             422, 'Modo de mantenimiento no reconocido.');
         $permissionsOnly = request('only') === 'permisos-beneficiarios';
         $groupEditingOnly = request('only') === 'edicion-cruzada-grupos';
@@ -45,6 +45,25 @@ class TemporaryMaintenanceController extends Controller
         $periodPaginationOnly = request('only') === 'correccion-paginacion-listados';
         $listNumberExcelOnly = request('only') === 'excel-beneficiarios-listado';
         $connectedUsersOnly = request('only') === 'usuarios-conectados';
+        $buzonFullExportOnly = request('only') === 'buzon-exportacion-completa';
+        $buzonCoordinatorExportMigration = ['name' => 'migrate', 'parameters' => [
+            '--path' => 'database/migrations/2026_12_02_120000_grant_buzon_export_to_coordinators.php', '--force' => true,
+        ]];
+        abort_if($buzonFullExportOnly && request()->hasAny(['only_cache', 'import_excel', 'apply', 'decisions']),
+            422, 'El modo buzon-exportacion-completa no se puede combinar con otras opciones.');
+        if ($buzonFullExportOnly) {
+            foreach ($this->buzonFullExportFiles() as $file) {
+                abort_unless($this->deploymentFileExists($file), 422, 'Suba el archivo '.$file.' antes de continuar.');
+            }
+            foreach ($this->buzonFullExportMarkers() as $file => $markers) foreach ($markers as $marker) {
+                abort_unless($this->deploymentFileContains($file, $marker), 422,
+                    'Suba '.$file.' actualizado: falta la exportación completa del Buzón. No se ejecutaron comandos.');
+            }
+            abort_unless(defined(\App\Services\BuzonDataTable::class.'::EXCEL_COLUMNS')
+                && \Illuminate\Support\Facades\Schema::hasColumns('buzon_entries', ['phone', 'age', 'age_group', 'gender', 'disabilities', 'afro_descendant', 'comment', 'improvement'])
+                && \Spatie\Permission\Models\Permission::where('guard_name', 'web')->where('name', 'exportar buzon')->exists(), 422,
+                'Este modo requiere el Buzón actualizado, sus campos y el permiso exportar buzon ya instalados. No se ejecutaron comandos.');
+        }
         abort_if($connectedUsersOnly && request()->hasAny(['only_cache', 'import_excel', 'apply', 'decisions']),
             422, 'El modo usuarios-conectados no se puede combinar con otras opciones.');
         if ($connectedUsersOnly) {
@@ -936,6 +955,7 @@ class TemporaryMaintenanceController extends Controller
         $includeExcel = $excelOnly || request()->boolean('import_excel');
 
         $selectedMigrations = match (true) {
+            $buzonFullExportOnly => [$buzonCoordinatorExportMigration],
             $periodPaginationOnly || $listNumberExcelOnly || $connectedUsersOnly => [],
             $projectIndicatorExclusionOnly => [$projectIndicatorExclusionMigration],
             $buzonAgeGroupOnly => [$buzonAgeGroupMigration],
@@ -1245,6 +1265,18 @@ class TemporaryMaintenanceController extends Controller
                 'Al finalizar recargue con Ctrl + F5 y abra Configuración, Mantenimiento. Revise la lista y su actualización automática antes de retirar el bloqueo manualmente.',
             ];
         }
+        if ($buzonFullExportOnly) {
+            $results = [
+                'EXPORTACIÓN COMPLETA DEL BUZÓN Y COORDINADORES: se comprueban los archivos, se ejecuta únicamente la nueva migración de asignación de exportar buzon al rol Coordinador y se reconstruyen las cachés.',
+                'El Excel incluye todos los campos del formulario de cada opinión, número de opinión y listado, origen, usuario o responsable del enlace y fechas de registro y actualización. No incluye tokens, claves de envío ni datos técnicos de seguridad.',
+                'Excel y PDF exportan todos los resultados filtrados, no solo la página visible. El PDF conserva su formato resumido para facilitar la lectura.',
+                'Exportar sigue requiriendo ver buzon y exportar buzon. Se conservan los proyectos asignados y la visibilidad por autor y grupos activos, también en opiniones externas. No se conceden crear, editar ni eliminar.',
+                'La migración concede el permiso al rol coordinator una sola vez. Los permisos de otros roles y usuarios se conservan. Si después se retira la exportación, repetir este modo no la vuelve a conceder.',
+                'No se ejecutan seeders, importaciones ni otras migraciones. No se crean, eliminan, agrupan ni modifican opiniones, listados, registros o beneficiarios. No se activan ni se cancelan bloqueos, avisos, períodos o cierres.',
+                'Suba BuzonDataTable.php, public/js/buzon-table.js y la nueva migración además de este controlador. No sobrescriba .env ni storage ni cambie APP_KEY. Este modo presupone el Buzón ya instalado.',
+                'Al finalizar recargue con Ctrl + F5, pruebe Excel y PDF con un coordinador y revise un Excel con comentarios, teléfonos y opciones sin indicar antes de retirar el mantenimiento manualmente.',
+            ];
+        }
         $exitCode = 1;
 
         try {
@@ -1291,6 +1323,21 @@ class TemporaryMaintenanceController extends Controller
         } catch (Throwable $exception) {
             return response('<pre>ERROR: '.e($exception->getMessage()).'</pre>', 500)->header('Cache-Control', 'no-store');
         }
+    }
+
+    protected function buzonFullExportFiles(): array
+    {
+        return array_merge(['app/Http/Controllers/TemporaryMaintenanceController.php', 'routes/maintenance.php',
+            'database/migrations/2026_12_02_120000_grant_buzon_export_to_coordinators.php',
+            'resources/views/buzon/partials/entries.blade.php', 'public/vendor/datatables/jszip.min.js',
+            'public/vendor/datatables/pdfmake.min.js', 'public/vendor/datatables/vfs_fonts.js', 'public/vendor/datatables/buttons.html5.min.js'],
+            array_keys($this->buzonFullExportMarkers()));
+    }
+
+    protected function buzonFullExportMarkers(): array
+    {
+        return ['app/Services/BuzonDataTable.php' => ['EXCEL_COLUMNS', 'export_columns', "'phone' =>", "'comment' =>", "'improvement' =>"],
+            'public/js/buzon-table.js' => ['payload.export_columns', 'data.headerStructure', 'safeCell(row[column.key])']];
     }
 
     protected function connectedUsersFiles(): array

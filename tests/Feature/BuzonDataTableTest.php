@@ -158,4 +158,70 @@ class BuzonDataTableTest extends TestCase
         $response = $this->data(['order' => [['column' => 3, 'dir' => 'asc']]])->assertOk();
         $this->assertSame(['Mala', 'Muy buena', 'Ni buena ni mala'], array_column($response->json('data'), 'opinion'));
     }
+
+    public function test_complete_excel_contains_all_opinion_fields_but_never_tokens_or_action_forms(): void
+    {
+        $this->travelTo(\Illuminate\Support\Carbon::parse('2026-12-02T16:00:00Z'));
+        $this->actor->givePermissionTo('exportar buzon');
+        $listing = \App\Models\BuzonList::create(['proyecto_id' => $this->project->id, 'created_by' => $this->actor->id]);
+        $this->own->forceFill(['buzon_list_id' => $listing->id, 'phone' => '004120000000', 'age' => 0, 'age_group' => 'nna',
+            'gender' => 'non_binary_other', 'disabilities' => ['visual', 'motor'], 'afro_descendant' => false,
+            'feedback_type' => 'request', 'comment' => "Primera línea\nSegunda línea", 'improvement' => '=HYPERLINK("bad")',
+            'public_submission_key' => str_repeat('s', 64)])->save();
+        $response = $this->data(['export_type' => 'excel', 'search' => ['value' => 'OPINION_PROPIA']])->assertOk()->assertJsonCount(1, 'data');
+        $row = $response->json('data.0');
+        $this->assertSame(array_keys(\App\Services\BuzonDataTable::EXCEL_COLUMNS), array_keys($row));
+        foreach (['entry_id' => $this->own->id, 'list_id' => $listing->id, 'phone' => '004120000000', 'age' => 0,
+            'age_group' => 'NNA (menores de 18 años)', 'gender' => 'No binario / Otro', 'disabilities' => 'Visual, Motriz',
+            'afro_descendant' => 'No', 'comment' => "Primera línea\nSegunda línea", 'improvement' => '=HYPERLINK("bad")',
+            'link_recipient' => '', 'updated_at' => '02/12/2026 12:00:00'] as $key => $value) $this->assertSame($value, $row[$key]);
+        $this->assertCount(21, $response->json('export_columns'));
+        $this->assertSame('Teléfono', collect($response->json('export_columns'))->firstWhere('key', 'phone')['label']);
+        $response->assertDontSee('public_submission_key')->assertDontSee(str_repeat('s', 64));
+        $this->data()->assertOk()->assertDontSee('004120000000')->assertDontSee('Primera línea');
+        $this->data(['export_type' => 'pdf'])->assertOk()->assertDontSee('004120000000')->assertJsonMissingPath('export_columns');
+
+        $this->shared->forceFill(['created_by' => null, 'public_recipient_id' => $this->peer->id, 'submitted_via_public_link' => true])->save();
+        $this->data(['export_type' => 'excel', 'search' => ['value' => 'OPINION_COMPANERO']])->assertOk()
+            ->assertJsonPath('data.0.link_recipient', $this->peer->name)->assertJsonPath('data.0.origin', 'Enlace externo')
+            ->assertJsonPath('data.0.age', null)->assertJsonPath('data.0.gender', 'No indicado')
+            ->assertJsonPath('data.0.afro_descendant', 'No indicado')->assertJsonPath('data.0.disabilities', 'No indicado');
+    }
+
+    public function test_coordinators_can_export_both_formats_but_still_need_view_and_their_project_and_group_scope(): void
+    {
+        $coordinator = User::factory()->create(['role' => 'coordinator']);
+        $this->assertTrue($coordinator->can('exportar buzon'));
+        $this->actingAs($coordinator)->data(['export_type' => 'excel'])->assertForbidden();
+        $coordinator->givePermissionTo('ver buzon');
+        $coordinator->projects()->attach($this->project);
+        $this->group->users()->attach($coordinator);
+        $this->actingAs($coordinator->fresh())->get(route('buzon.index'))->assertOk()->assertSee('data-can-export="1"', false);
+        foreach (['excel', 'pdf'] as $format) {
+            $this->data(['export_type' => $format])->assertOk()->assertJsonCount(2, 'data')
+                ->assertDontSee('OTRO_EQUIPO')->assertDontSee('OTRO_PROYECTO');
+        }
+        Role::findByName('coordinator', 'web')->revokePermissionTo('exportar buzon');
+        $this->actingAs($coordinator->fresh())->data(['export_type' => 'excel'])->assertForbidden();
+        $this->data(['export_type' => 'pdf'])->assertForbidden();
+        $this->get(route('buzon.index'))->assertOk()->assertSee('data-can-export="0"', false);
+    }
+
+    public function test_coordinator_permission_migration_only_grants_export_once_and_preserves_later_revocation(): void
+    {
+        $role = Role::findByName('coordinator', 'web');
+        $role->revokePermissionTo('exportar buzon');
+        $before = $role->fresh()->permissions()->orderBy('name')->pluck('name')->all();
+        $reporterBefore = Role::findByName('reporter', 'web')->permissions()->orderBy('name')->pluck('name')->all();
+        $path = 'database/migrations/2026_12_02_120000_grant_buzon_export_to_coordinators.php';
+        \Illuminate\Support\Facades\DB::table('migrations')->where('migration', basename($path, '.php'))->delete();
+        $this->assertSame(0, \Illuminate\Support\Facades\Artisan::call('migrate', ['--path' => $path, '--force' => true]));
+        $after = $role->fresh()->permissions()->orderBy('name')->pluck('name')->all();
+        $this->assertSame(['exportar buzon'], array_values(array_diff($after, $before)));
+        $this->assertSame([], array_values(array_diff($before, $after)));
+        $this->assertSame($reporterBefore, Role::findByName('reporter', 'web')->permissions()->orderBy('name')->pluck('name')->all());
+        $role->revokePermissionTo('exportar buzon');
+        $this->assertSame(0, \Illuminate\Support\Facades\Artisan::call('migrate', ['--path' => $path, '--force' => true]));
+        $this->assertFalse($role->fresh()->hasPermissionTo('exportar buzon'));
+    }
 }

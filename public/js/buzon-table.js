@@ -29,11 +29,23 @@ document.addEventListener('DOMContentLoaded', function () {
             const response = await fetch(url, {headers: {'Accept': 'application/json'}, credentials: 'same-origin', cache: 'no-store'});
             if (!response.ok) throw new Error('No se pudo exportar. Revise su sesión, sus permisos y los filtros.');
             const payload = await response.json();
-            if (!Array.isArray(payload.data) || payload.data.some(row => fields.some(field => !Object.hasOwn(row, field)))) {
+            const columns = format === 'excel' ? payload.export_columns : fields.map(key => ({key}));
+            if (!Array.isArray(columns) || !columns.length || columns.some(column => !column || typeof column.key !== 'string'
+                || (format === 'excel' && typeof column.label !== 'string'))
+                || new Set(columns.map(column => column.key)).size !== columns.length
+                || !Array.isArray(payload.data) || payload.data.some(row => !row || columns.some(column => !Object.hasOwn(row, column.key)))) {
                 throw new Error('La respuesta de exportación no es válida. Recargue el Buzón.');
             }
-            const body = payload.data.map(row => fields.map(field => format === 'excel' ? safeCell(row[field]) : String(row[field] ?? '')));
-            const exportConfig = {...config, exportOptions: {...config.exportOptions, customizeData(data) {data.body = body;}}};
+            const body = payload.data.map(row => columns.map(column => format === 'excel' ? safeCell(row[column.key]) : String(row[column.key] ?? '')));
+            const exportConfig = {...config, exportOptions: {...config.exportOptions, customizeData(data) {
+                data.body = body;
+                if (format === 'excel') {
+                    data.header = columns.map(column => safeCell(column.label));
+                    data.headerStructure = [data.header.map(title => ({title, colSpan: 1, rowSpan: 1}))];
+                    data.footer = [];
+                    data.footerStructure = [];
+                }
+            }}};
             await new Promise((resolve, reject) => {
                 try { DataTable.ext.buttons[format + 'Html5'].action.call(this, event, table, node, exportConfig, resolve); }
                 catch (error) { reject(error); }
@@ -51,7 +63,7 @@ document.addEventListener('DOMContentLoaded', function () {
     const exportOptions = {columns: fields.map((_, index) => index), stripHtml: false, decodeEntities: false, trim: false};
     const buttons = element.dataset.canExport === '1' ? [
         {extend: 'excelHtml5', text: 'Exportar Excel', className: 'buzon-export-excel', title: 'Buzón ASONACOP', filename: 'buzon-opiniones',
-            exportOptions, async: 100, action: exportAction('excel')},
+            exportOptions, footer: false, async: 100, action: exportAction('excel')},
         {extend: 'pdfHtml5', text: 'Exportar PDF', className: 'buzon-export-pdf', title: 'Buzón ASONACOP', filename: 'buzon-opiniones',
             orientation: 'landscape', pageSize: 'A3', exportOptions, async: 100, action: exportAction('pdf'),
             customize(doc) {doc.defaultStyle.fontSize = 8; doc.styles.tableHeader.fontSize = 9; doc.pageMargins = [20, 25, 20, 25];}},

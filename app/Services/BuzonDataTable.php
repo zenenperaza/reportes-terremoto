@@ -11,6 +11,16 @@ use Illuminate\Validation\Rule;
 
 class BuzonDataTable
 {
+    public const EXCEL_COLUMNS = [
+        'opinion_date' => 'Fecha de opinión', 'project' => 'Proyecto', 'place_name' => 'Lugar',
+        'opinion' => 'Opinión', 'feedback_type' => 'Retroalimentación', 'full_name' => 'Nombre',
+        'user_name' => 'Usuario', 'origin' => 'Origen', 'age_group' => 'Grupo de edad',
+        'entry_id' => 'Número de opinión', 'list_id' => 'Número de listado', 'phone' => 'Teléfono',
+        'age' => 'Edad', 'gender' => 'Género', 'disabilities' => 'Discapacidad', 'afro_descendant' => 'Afrodescendiente',
+        'comment' => 'Comentario, sugerencia, queja o solicitud', 'improvement' => 'Qué podemos hacer para mejorar',
+        'link_recipient' => 'Responsable del enlace público', 'created_at' => 'Fecha de registro', 'updated_at' => 'Última actualización',
+    ];
+
     /** The controller supplies the same authorized, filtered query as the normal page. */
     public function response(Request $request, Builder $query): JsonResponse
     {
@@ -25,6 +35,7 @@ class BuzonDataTable
             'export_type' => ['nullable', Rule::in(['excel', 'pdf'])],
         ]);
         $export = filled($input['export_type'] ?? null);
+        $completeExcel = ($input['export_type'] ?? null) === 'excel';
         abort_if($export && ! $request->user()->can('exportar buzon'), 403);
         $total = (clone $query)->count();
         $search = trim($input['search']['value'] ?? '');
@@ -53,7 +64,7 @@ class BuzonDataTable
         $visibleListIds = ! $export ? BuzonList::visibleTo($request->user())
             ->whereIn('id', $entries->pluck('buzon_list_id')->filter())->pluck('id')->all() : [];
 
-        $data = $entries->map(function (BuzonEntry $entry) use ($export, $manageableIds, $visibleListIds): array {
+        $data = $entries->map(function (BuzonEntry $entry) use ($export, $completeExcel, $manageableIds, $visibleListIds): array {
             $row = [
                 'opinion_date' => $entry->opinion_date->format('d/m/Y'),
                 'project' => $entry->proyecto->codigo.' — '.($entry->proyecto->nombre_alias ?: $entry->proyecto->descripcion),
@@ -67,11 +78,32 @@ class BuzonDataTable
                 'origin' => $entry->submitted_via_public_link ? 'Enlace externo' : 'Interno',
                 'age_group' => BuzonEntry::AGE_GROUPS[$entry->age_group] ?? 'No indicado',
             ];
+            if ($completeExcel) {
+                $row += [
+                    'entry_id' => $entry->id,
+                    'list_id' => $entry->buzon_list_id,
+                    'phone' => $entry->phone,
+                    'age' => $entry->age,
+                    'gender' => BuzonEntry::GENDERS[$entry->gender] ?? ($entry->gender ?: 'No indicado'),
+                    'disabilities' => collect($entry->disabilities ?? [])->map(fn ($value) => BuzonEntry::DISABILITIES[$value] ?? $value)->implode(', ') ?: 'No indicado',
+                    'afro_descendant' => $entry->afro_descendant === null ? 'No indicado' : ($entry->afro_descendant ? 'Sí' : 'No'),
+                    'comment' => $entry->comment,
+                    'improvement' => $entry->improvement,
+                    'link_recipient' => $entry->submitted_via_public_link ? ($entry->publicRecipient?->name ?: 'Usuario no disponible') : '',
+                    'created_at' => $entry->created_at?->timezone('America/Caracas')->format('d/m/Y H:i:s'),
+                    'updated_at' => $entry->updated_at?->timezone('America/Caracas')->format('d/m/Y H:i:s'),
+                ];
+            }
             if (! $export) $row['actions'] = view('buzon.partials.entry-actions', compact('entry', 'manageableIds', 'visibleListIds'))->render();
             return $row;
         });
 
-        return response()->json(['draw' => (int) $input['draw'], 'recordsTotal' => $total, 'recordsFiltered' => $filtered, 'data' => $data]);
+        $payload = ['draw' => (int) $input['draw'], 'recordsTotal' => $total, 'recordsFiltered' => $filtered, 'data' => $data];
+        if ($completeExcel) {
+            $payload['export_columns'] = collect(self::EXCEL_COLUMNS)->map(fn ($label, $key) => ['key' => $key, 'label' => $label])->values();
+        }
+
+        return response()->json($payload);
     }
 
     private function search(Builder $query, string $search): void

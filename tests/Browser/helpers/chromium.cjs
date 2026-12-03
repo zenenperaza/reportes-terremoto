@@ -46,7 +46,7 @@ module.exports = async function withBrowser(serve, scenario) {
             return result.result.value;
         };
         await send('Page.enable');
-        await scenario({origin: `http://127.0.0.1:${server.address().port}`, send, evaluate, delay,
+        await scenario({origin: `http://127.0.0.1:${server.address().port}`, send, evaluate, delay, artifacts,
             async screenshot(name) {
                 const shot = await send('Page.captureScreenshot', {format: 'png'});
                 const file = path.join(artifacts, name + '.png');

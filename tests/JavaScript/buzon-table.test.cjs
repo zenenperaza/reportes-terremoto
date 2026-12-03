@@ -4,8 +4,10 @@ const fs = require('node:fs');
 const vm = require('node:vm');
 
 const fields = ['opinion_date', 'project', 'place_name', 'opinion', 'feedback_type', 'full_name', 'user_name', 'origin', 'age_group'];
-function harness({canExport = true, rows = [], ok = true, responsiveAvailable = true} = {}) {
-    let config, delegated, savedBody, done = 0, disabled = 0, enabled = 0, accepted = false;
+const excelFields = [...fields, 'entry_id', 'list_id', 'phone', 'age', 'gender', 'disabilities', 'afro_descendant', 'comment', 'improvement', 'link_recipient', 'created_at', 'updated_at'];
+const columns = excelFields.map(key => ({key, label: key}));
+function harness({canExport = true, rows = [], ok = true, responsiveAvailable = true, exportColumns = columns} = {}) {
+    let config, delegated, savedBody, savedData, done = 0, disabled = 0, enabled = 0, accepted = false;
     const requests = [];
     const status = {hidden: true, textContent: ''};
     const fallback = {setAttribute(name) {this[name] = true;}};
@@ -21,16 +23,17 @@ function harness({canExport = true, rows = [], ok = true, responsiveAvailable = 
         const data = {body: [['only the visible page']]};
         options.exportOptions.customizeData(data);
         savedBody = data.body;
+        savedData = data;
         resolve();
     };
     DataTable.ext = {buttons: {excelHtml5: {action: nativeAction}, pdfHtml5: {action: nativeAction}}};
     const window = {location: {href: 'https://example.test/buzon'}, confirm: () => accepted};
     vm.runInNewContext(fs.readFileSync('public/js/buzon-table.js', 'utf8'), {
         window, DataTable, URL,
-        fetch: async (url, options) => {requests.push({url, options}); return {ok, json: async () => ({data: rows})};},
+        fetch: async (url, options) => {requests.push({url, options}); return {ok, json: async () => ({data: rows, export_columns: exportColumns})};},
         document: {addEventListener(name, fn) {fn();}, getElementById: id => id === 'buzon-table' ? element : status, querySelector: () => fallback},
     });
-    return {config, requests, status, fallback, get body() {return savedBody;}, get disabled() {return disabled;}, get enabled() {return enabled;}, get done() {return done;},
+    return {config, requests, status, fallback, get body() {return savedBody;}, get data() {return savedData;}, get disabled() {return disabled;}, get enabled() {return enabled;}, get done() {return done;},
         confirm(value) {accepted = value;}, submit(event) {delegated(event);},
         async export(format) {const button = config.layout.topStart[1].buttons.find(item => item.extend === format + 'Html5'); await button.action({}, table, {}, button, () => done++);}};
 }
@@ -58,12 +61,16 @@ test('server pagination, responsive layout, search and local fallback are config
 });
 
 test('Excel fetches ALL matches, carries filters and latest search, and protects formula-like cells', async () => {
-    const rows = Array.from({length: 31}, () => Object.fromEntries(fields.map(field => [field, 'Texto'])));
+    const rows = Array.from({length: 31}, () => Object.fromEntries(excelFields.map(field => [field, 'Texto'])));
     rows[0].full_name = ' =HYPERLINK("bad")';
     const h = harness({rows});
     await h.export('excel');
     assert.equal(h.body.length, 31);
     assert.equal(h.body[0][5], '\' =HYPERLINK("bad")');
+    assert.equal(h.body[0].length, 21);
+    assert.equal(h.data.header.length, 21);
+    assert.equal(h.data.headerStructure[0].length, 21);
+    assert.equal(h.data.headerStructure[0][16].title, 'comment');
     const {url, options} = h.requests[0];
     assert.deepEqual(url.searchParams.getAll('project_ids[]'), ['2', '3']);
     assert.equal(url.searchParams.get('search[value]'), 'Carga');
@@ -100,7 +107,7 @@ test('PDF keeps literal text without interpreting HTML and uses landscape A3', a
 });
 
 test('failed authorization or invalid payload produces no export and restores buttons', async () => {
-    for (const options of [{ok: false}, {rows: [{invalid: 'data'}]}]) {
+    for (const options of [{ok: false}, {rows: [{invalid: 'data'}]}, {exportColumns: null}, {exportColumns: [{key: 'missing'}]}]) {
         const h = harness(options);
         await h.export('excel');
         assert.equal(h.body, undefined);
@@ -109,6 +116,22 @@ test('failed authorization or invalid payload produces no export and restores bu
         assert.equal(h.done, 1);
         assert.match(h.status.textContent, /No se pudo|no es válida/);
     }
+});
+
+test('complete Excel preserves empty values, infant age, phone zeros, multiline text and escaped formulas', async () => {
+    const row = Object.fromEntries(excelFields.map(field => [field, null]));
+    Object.assign(row, {phone: '004120000000', age: 0, comment: 'Primera línea\nSegunda línea', improvement: '=HYPERLINK("bad")', gender: 'No indicado'});
+    const h = harness({rows: [row]});
+    await h.export('excel');
+    assert.equal(h.body[0][11], '004120000000');
+    assert.equal(h.body[0][12], '0');
+    assert.equal(h.body[0][16], 'Primera línea\nSegunda línea');
+    assert.equal(h.body[0][17], '\'=HYPERLINK("bad")');
+    assert.equal(h.body[0][10], '');
+    const empty = harness();
+    await empty.export('excel');
+    assert.equal(empty.data.header.length, 21);
+    assert.equal(empty.body.length, 0);
 });
 
 test('delete confirmation is delegated across redraws and repeated submissions are blocked', () => {
