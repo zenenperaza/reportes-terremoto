@@ -18,7 +18,7 @@ class TemporaryMaintenanceController extends Controller
 
         abort_if(request()->has('nly'), 422, 'El parámetro correcto es only. Corrija la dirección antes de ejecutar el mantenimiento.');
 
-        abort_unless(in_array(request('only'), [null, '', 'cache', 'excel', 'permisos-beneficiarios', 'edicion-cruzada-grupos', 'periodos', 'indicadores-asociados', 'informes-servicios', 'mantenimiento-en-vivo', 'notificaciones', 'actualizacion-sia', 'actualizacion-informes', 'lugares-proyecto', 'actualizacion-buzon', 'indicadores-resumen', 'nacionalidad-beneficiarios', 'actualizacion-beneficiarios', 'actualizacion-buzon-registros', 'actualizacion-buzon-listados', 'actualizacion-buzon-publico', 'fecha-nacimiento-beneficiarios', 'actualizacion-buzon-registros-excel', 'codigos-resumen-por-proyecto', 'buzon-grupo-edad', 'exclusion-indicador-por-proyecto', 'correccion-paginacion-listados', 'excel-beneficiarios-listado', 'usuarios-conectados', 'buzon-exportacion-completa'], true),
+        abort_unless(in_array(request('only'), [null, '', 'cache', 'excel', 'permisos-beneficiarios', 'edicion-cruzada-grupos', 'periodos', 'indicadores-asociados', 'informes-servicios', 'mantenimiento-en-vivo', 'notificaciones', 'actualizacion-sia', 'actualizacion-informes', 'lugares-proyecto', 'actualizacion-buzon', 'indicadores-resumen', 'nacionalidad-beneficiarios', 'actualizacion-beneficiarios', 'actualizacion-buzon-registros', 'actualizacion-buzon-listados', 'actualizacion-buzon-publico', 'fecha-nacimiento-beneficiarios', 'actualizacion-buzon-registros-excel', 'codigos-resumen-por-proyecto', 'buzon-grupo-edad', 'exclusion-indicador-por-proyecto', 'correccion-paginacion-listados', 'excel-beneficiarios-listado', 'usuarios-conectados', 'buzon-exportacion-completa', 'excel-completo-coordinadores', 'excel-coordinadores-coordenadas'], true),
             422, 'Modo de mantenimiento no reconocido.');
         $permissionsOnly = request('only') === 'permisos-beneficiarios';
         $groupEditingOnly = request('only') === 'edicion-cruzada-grupos';
@@ -46,6 +46,37 @@ class TemporaryMaintenanceController extends Controller
         $listNumberExcelOnly = request('only') === 'excel-beneficiarios-listado';
         $connectedUsersOnly = request('only') === 'usuarios-conectados';
         $buzonFullExportOnly = request('only') === 'buzon-exportacion-completa';
+        $coordinatorExcelCoordinatesOnly = request('only') === 'excel-coordinadores-coordenadas';
+        $coordinatorExcelOnly = request('only') === 'excel-completo-coordinadores' || $coordinatorExcelCoordinatesOnly;
+        $coordinatorExcelMigration = ['name' => 'migrate', 'parameters' => [
+            '--path' => 'database/migrations/2026_12_03_120000_enable_coordinator_excel_exports.php', '--force' => true,
+        ]];
+        abort_if($coordinatorExcelOnly && request()->hasAny(['only_cache', 'import_excel', 'apply', 'decisions']),
+            422, 'El modo '.request('only').' no se puede combinar con otras opciones.');
+        if ($coordinatorExcelCoordinatesOnly) {
+            foreach (array_keys($this->laGuairaCoordinatesMarkers()) as $file) {
+                abort_unless($this->deploymentFileExists($file), 422, 'Suba el archivo '.$file.' antes de continuar.');
+            }
+            foreach ($this->laGuairaCoordinatesMarkers() as $file => $markers) foreach ($markers as $marker) {
+                abort_unless($this->deploymentFileContains($file, $marker), 422,
+                    'Suba '.$file.' actualizado: falta la validación compartida de coordenadas La Guaira/Vargas. No se ejecutaron comandos.');
+            }
+            abort_unless($this->laGuairaCoordinatesRuntimeAvailable(), 422,
+                'No se confirmó la equivalencia La Guaira/Vargas manteniendo la validación de municipio y país. No se ejecutaron comandos.');
+        }
+        if ($coordinatorExcelOnly) {
+            foreach ($this->coordinatorExcelFiles() as $file) {
+                abort_unless($this->deploymentFileExists($file), 422, 'Suba el archivo '.$file.' antes de continuar.');
+            }
+            foreach ($this->coordinatorExcelMarkers() as $file => $markers) foreach ($markers as $marker) {
+                abort_unless($this->deploymentFileContains($file, $marker), 422,
+                    'Suba '.$file.' actualizado: falta la exportación completa para coordinadores. No se ejecutaron comandos.');
+            }
+            abort_unless(method_exists(\App\Models\User::class, 'canExportBeneficiaryPersonalData')
+                && \Illuminate\Support\Facades\Schema::hasColumns('beneficiaries', ['birth_date', 'national_id', 'full_name', 'report_id'])
+                && defined(\App\Services\BuzonDataTable::class.'::EXCEL_COLUMNS'), 422,
+                'Este modo presupone los reportes, birth_date y el Excel completo del Buzón ya instalados. No se ejecutaron comandos.');
+        }
         $buzonCoordinatorExportMigration = ['name' => 'migrate', 'parameters' => [
             '--path' => 'database/migrations/2026_12_02_120000_grant_buzon_export_to_coordinators.php', '--force' => true,
         ]];
@@ -955,6 +986,7 @@ class TemporaryMaintenanceController extends Controller
         $includeExcel = $excelOnly || request()->boolean('import_excel');
 
         $selectedMigrations = match (true) {
+            $coordinatorExcelOnly => [$coordinatorExcelMigration],
             $buzonFullExportOnly => [$buzonCoordinatorExportMigration],
             $periodPaginationOnly || $listNumberExcelOnly || $connectedUsersOnly => [],
             $projectIndicatorExclusionOnly => [$projectIndicatorExclusionMigration],
@@ -1277,6 +1309,26 @@ class TemporaryMaintenanceController extends Controller
                 'Al finalizar recargue con Ctrl + F5, pruebe Excel y PDF con un coordinador y revise un Excel con comentarios, teléfonos y opciones sin indicar antes de retirar el mantenimiento manualmente.',
             ];
         }
+        if ($coordinatorExcelOnly) {
+            $results = [
+                'EXCEL COMPLETO PARA COORDINADORES: se comprueban los archivos, se ejecuta únicamente la nueva migración de permisos de consulta y exportación Excel, y se reconstruyen las cachés.',
+                'El rol coordinator recibe exportar registros excel, exportar informes por servicios excel y exportar buzon, más la consulta necesaria: solo ver registros, ver detalle de registros, ver informes por servicios y ver buzon.',
+                'Habilita Excel de Registros, Informe de beneficiarios, Informes generales, por indicadores, por servicios y Buzón. Registros e Informe de beneficiarios incluyen las mismas columnas personales que recibe el administrador, dentro de los registros que el coordinador ya puede consultar.',
+                'Las tablas de consulta conservan su presentación actual. Los Excel respetan filtros, proyectos, grupos y exclusiones aplicables. No se concede administrar sistema ni se amplía el alcance de registros visibles. No se habilitan otros formatos de Registros ni su CSV administrativo.',
+                'No se agregan permisos de creación, edición o eliminación. Los permisos de otros roles y usuarios se conservan. La migración se aplica una sola vez; repetir este modo no restablece permisos retirados posteriormente.',
+                'No se ejecutan seeders, importaciones ni otras migraciones. No se modifican registros, beneficiarios, opiniones, listados ni sus datos históricos. No se activan ni se cancelan bloqueos, avisos, períodos o cierres.',
+                'Suba User.php, BeneficiaryReportController.php, ReportDataTable.php, public/js/report-export.js y la nueva migración además de este controlador. Presupone las actualizaciones anteriores del servidor. No sobrescriba .env ni storage ni cambie APP_KEY.',
+                'Al finalizar use Ctrl + F5 y pruebe las descargas con un coordinador. Compruebe las columnas personales, que no aparezcan registros de equipos ajenos y que retirar un permiso impida descargar antes de quitar el mantenimiento manualmente.',
+            ];
+        }
+        if ($coordinatorExcelCoordinatesOnly) {
+            $results[0] = 'EXCEL PARA COORDINADORES Y COORDENADAS LA GUAIRA/VARGAS: se comprueban los archivos y la estructura previa, se ejecuta únicamente la migración de permisos Excel de coordinadores y se reconstruyen las cachés.';
+            $results[] = 'Incluye los dos grupos de cambios pendientes de commit: Excel completo para coordinadores y corrección de nombres del estado en la validación geográfica compartida.';
+            $results[] = 'Lugares y las dos vías de registro de beneficiarios reconocen La Guaira y Vargas como el mismo estado. Se sigue validando el municipio y la pertenencia a Venezuela; no se aceptan ubicaciones incorrectas ni se cambian coordenadas, lugares o registros guardados.';
+            $results[] = 'La corrección también funciona con respuestas del proveedor ya almacenadas en caché. La comprobación previa no consulta servicios de mapas ni utiliza datos personales.';
+            $results[] = 'Suba además app/Services/ReverseGeocoder.php. No se ejecutan migraciones geográficas ni todas las migraciones pendientes. Si la migración de permisos del 3 de diciembre ya fue aplicada, se omite y no se vuelven a conceder permisos retirados después.';
+            $results[] = 'Después de Ctrl + F5 pruebe guardar Vía Eterna. Segundo de Jabillos desde Lugares y registrar un beneficiario con ese lugar. Compruebe los Excel con un coordinador antes de retirar el mantenimiento manualmente.';
+        }
         $exitCode = 1;
 
         try {
@@ -1323,6 +1375,48 @@ class TemporaryMaintenanceController extends Controller
         } catch (Throwable $exception) {
             return response('<pre>ERROR: '.e($exception->getMessage()).'</pre>', 500)->header('Cache-Control', 'no-store');
         }
+    }
+
+    protected function laGuairaCoordinatesMarkers(): array
+    {
+        return [
+            'app/Services/ReverseGeocoder.php' => ['function stateNameMatches(', "'vargas' => 'la guaira'"],
+            'app/Http/Controllers/PlaceNameController.php' => ['matchesAdministrativeLocation('],
+            'app/Http/Requests/StoreBeneficiaryEntryRequest.php' => ['matchesAdministrativeLocation('],
+            'app/Http/Requests/StoreReportRequest.php' => ['matchesAdministrativeLocation('],
+        ];
+    }
+
+    protected function laGuairaCoordinatesRuntimeAvailable(): bool
+    {
+        $geocoder = new \App\Services\ReverseGeocoder;
+        $address = ['country_code' => 've', 'state' => 'Vargas',
+            'municipality' => 'Parroquia Catia La Mar', 'county' => 'Municipio Vargas'];
+
+        return $geocoder->matchesAdministrativeLocation($address, 'La Guaira', 'Vargas') === true
+            && $geocoder->matchesAdministrativeLocation(array_replace($address, ['state' => 'La Guaira']), 'Vargas', 'Vargas') === true
+            && $geocoder->matchesAdministrativeLocation($address, 'La Guaira', 'Libertador') === false
+            && $geocoder->matchesAdministrativeLocation($address, 'La Guaira', 'La Guaira') === false
+            && $geocoder->matchesAdministrativeLocation($address, 'Miranda', 'Vargas') === false
+            && $geocoder->isInVenezuela($address)
+            && ! $geocoder->isInVenezuela(array_replace($address, ['country_code' => 'co']));
+    }
+
+    protected function coordinatorExcelFiles(): array
+    {
+        return array_merge(['app/Http/Controllers/TemporaryMaintenanceController.php', 'routes/maintenance.php', 'routes/web.php',
+            'database/migrations/2026_12_03_120000_enable_coordinator_excel_exports.php',
+            'app/Http/Controllers/GeneralReportController.php', 'app/Http/Controllers/IndicatorReportController.php',
+            'app/Http/Controllers/ServicioProgramadoController.php', 'app/Services/BuzonDataTable.php',
+            'app/Services/ReportSummaryExcelExport.php', 'app/Services/ProgrammedServicesExcelExport.php'], array_keys($this->coordinatorExcelMarkers()));
+    }
+
+    protected function coordinatorExcelMarkers(): array
+    {
+        return ['app/Models/User.php' => ['function canExportBeneficiaryPersonalData(', "can('exportar registros excel')"],
+            'app/Http/Controllers/BeneficiaryReportController.php' => ['canExportBeneficiaryPersonalData()', 'beneficiaries.birth_date'],
+            'app/Services/ReportDataTable.php' => ['canExportBeneficiaryPersonalData()', 'export_columns', 'function excelColumns('],
+            'public/js/report-export.js' => ['payload.export_columns', 'data.headerStructure']];
     }
 
     protected function buzonFullExportFiles(): array

@@ -190,6 +190,7 @@ class BuzonDataTableTest extends TestCase
 
     public function test_coordinators_can_export_both_formats_but_still_need_view_and_their_project_and_group_scope(): void
     {
+        Role::findByName('coordinator', 'web')->revokePermissionTo('ver buzon');
         $coordinator = User::factory()->create(['role' => 'coordinator']);
         $this->assertTrue($coordinator->can('exportar buzon'));
         $this->actingAs($coordinator)->data(['export_type' => 'excel'])->assertForbidden();

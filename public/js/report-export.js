@@ -85,12 +85,27 @@
                 const payload = await response.json();
                 if (!Array.isArray(payload.data)) throw new Error('La respuesta de exportación no es válida.');
                 const indexes = dt.columns(config.exportOptions.columns).indexes().toArray();
-                const fields = indexes.map(index => dt.column(index).dataSrc());
+                const hasExcelColumns = format === 'excel' && Object.hasOwn(payload, 'export_columns');
+                const excelColumns = hasExcelColumns ? payload.export_columns : null;
+                if (hasExcelColumns && (!Array.isArray(excelColumns) || !excelColumns.length
+                    || excelColumns.some(column => !column || typeof column.key !== 'string' || typeof column.label !== 'string')
+                    || new Set(excelColumns.map(column => column.key)).size !== excelColumns.length)) {
+                    throw new Error('Las columnas de exportación no son válidas. Recargue la página.');
+                }
+                const fields = excelColumns ? excelColumns.map(column => column.key) : indexes.map(index => dt.column(index).dataSrc());
                 if (payload.data.some(row => fields.some(field => !Object.hasOwn(row, field)))) {
                     throw new Error('Los permisos o las columnas cambiaron. Recargue la página antes de exportar.');
                 }
                 const body = payload.data.map(row => fields.map(field => format === 'print' || format === 'pdf' ? plainText(row[field]) : safeCell(row[field])));
-                const exportConfig = {...config, exportOptions: {...config.exportOptions, customizeData(data) { data.body = body; }}};
+                const exportConfig = {...config, exportOptions: {...config.exportOptions, customizeData(data) {
+                    data.body = body;
+                    if (excelColumns) {
+                        data.header = excelColumns.map(column => safeCell(column.label));
+                        data.headerStructure = [data.header.map(title => ({title, colSpan: 1, rowSpan: 1}))];
+                        data.footer = [];
+                        data.footerStructure = [];
+                    }
+                }}};
                 if (format === 'print') {
                     if (popup.closed) throw new Error('Se cerró la ventana de impresión.');
                     const data = dt.buttons.exportData(exportConfig.exportOptions);

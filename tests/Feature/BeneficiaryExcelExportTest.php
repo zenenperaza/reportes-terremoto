@@ -242,9 +242,9 @@ class BeneficiaryExcelExportTest extends TestCase
         $this->assertDatabaseCount('reports', 1);
     }
 
-    public function test_non_admin_exports_have_no_national_id_column_even_with_export_and_detail_permissions(): void
+    public function test_non_coordinator_non_admin_exports_have_no_personal_columns_even_with_export_permissions(): void
     {
-        foreach (['reporter', 'coordinator', 'export-auditor'] as $role) {
+        foreach (['reporter', 'export-auditor'] as $role) {
             Role::findOrCreate($role, 'web');
             $user = User::factory()->create(['role' => $role, 'countrywide_access' => true]);
             $user->givePermissionTo(['exportar registros excel', 'ver detalle de registros']);
@@ -320,6 +320,38 @@ class BeneficiaryExcelExportTest extends TestCase
         $this->assertSame('Código de municipio', $sheet->getCell('AE1')->getValue());
         $this->assertSame('Código de parroquia', $sheet->getCell('AF1')->getValue());
         $this->assertSame('A1:AF1', $sheet->getAutoFilter()->getRange());
+    }
+
+    public function test_coordinator_excel_has_admin_columns_but_only_visible_group_records_and_respects_revocation(): void
+    {
+        $coordinator = User::factory()->create(['role' => 'coordinator']);
+        $own = $this->reportWithNationalIds($coordinator);
+        $own->beneficiaries()->first()->update(['full_name' => 'Persona autorizada', 'birth_date' => '2014-02-03']);
+        $peer = User::factory()->create(['role' => 'reporter']);
+        $shared = $this->reportWithNationalIds($peer);
+        $group = \App\Models\UserGroup::create(['name' => 'Equipo de exportación', 'is_active' => true]);
+        $group->users()->attach([$coordinator->id, $peer->id]);
+        $outsider = User::factory()->create(['role' => 'reporter']);
+        $hidden = $this->reportWithNationalIds($outsider);
+        $hidden->beneficiaries()->update(['full_name' => 'FUERA DEL EQUIPO']);
+        $this->actingAs($coordinator);
+        $this->assertFalse($coordinator->isAdministrator());
+        $sheet = $this->exportWorksheet(['reported' => '']);
+        $this->assertSame('AF', $sheet->getHighestDataColumn());
+        $this->assertSame('Cédula', $sheet->getCell('Z1')->getValue());
+        $this->assertSame('Nombre y apellido', $sheet->getCell('AA1')->getValue());
+        $this->assertSame('Fecha de nacimiento', $sheet->getCell('AB1')->getValue());
+        $this->assertSame('000987654', $sheet->getCell('Z2')->getValue());
+        $this->assertSame('PERSONA AUTORIZADA', $sheet->getCell('AA2')->getValue());
+        $this->assertSame('03/02/2014', $sheet->getCell('AB2')->getFormattedValue());
+        $this->assertSame(7, $sheet->getHighestDataRow());
+        $this->assertStringNotContainsString('FUERA DEL EQUIPO', json_encode($sheet->toArray()));
+        $group->update(['is_active' => false]);
+        $this->assertSame(4, $this->exportWorksheet(['reported' => ''])->getHighestDataRow());
+        Role::findByName('coordinator', 'web')->revokePermissionTo('exportar registros excel');
+        $this->actingAs($coordinator->fresh())->get(route('beneficiaries.export', ['include_national_id' => 1]))->assertForbidden();
+        $this->assertFalse($coordinator->fresh()->canExportBeneficiaryPersonalData());
+        $this->assertSame(3, $shared->beneficiaries()->count());
     }
 
     public function test_list_number_identifies_the_original_report_on_every_row_and_preserves_period_filters(): void

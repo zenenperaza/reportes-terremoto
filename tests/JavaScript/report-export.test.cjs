@@ -20,7 +20,7 @@ function element() {
     };
 }
 
-function harness({rows, ok = true, popupBlocked = false, filters = {state_id: '7', from: '2026-09-01', reported: '0'}} = {}) {
+function harness({rows, ok = true, popupBlocked = false, columns, filters = {state_id: '7', from: '2026-09-01', reported: '0'}} = {}) {
     const state = {disabled: 0, enabled: 0, completed: 0, exports: [], printed: 0, notifications: []};
     const status = element();
     const popup = {closed: false, document: {head: element(), body: element(), createElement: element},
@@ -50,7 +50,7 @@ function harness({rows, ok = true, popupBlocked = false, filters = {state_id: '7
     vm.runInNewContext(source, {
         window, document: {getElementById: () => status, createElement: element}, URL,
         DataTable: {ext: {buttons: native}},
-        fetch: async url => { state.url = url; return {ok, json: async () => ({data: rows})}; },
+        fetch: async url => { state.url = url; return {ok, json: async () => ({data: rows, ...(columns === undefined ? {} : {export_columns: columns})})}; },
     });
     return {state, status, popup, run: format => window.reportExportAction(format, filters)
         .call({}, {}, dt, {}, {title: 'Consolidado', exportOptions: {columns: ':not(.no-export)'}}, () => state.completed++)};
@@ -81,6 +81,28 @@ for (const format of ['copy', 'csv', 'excel', 'pdf', 'print']) {
         assert.deepEqual(state.notifications, ['exported']);
     });
 }
+
+test('Excel uses server-authorized full columns even when they are absent from the table', async () => {
+    const columns = [{key: 'name', label: 'Nombres'}, {key: 'national_id', label: 'Cédula'}, {key: 'phone', label: 'Teléfono'}, {key: 'services', label: 'Servicios'}];
+    const {run, state} = harness({columns, rows: [{name: 'Persona', national_id: '00123456', phone: '04120000000', services: '=1+1'}]});
+    await run('excel');
+    const data = state.exports[0].data;
+    assert.deepEqual(JSON.parse(JSON.stringify(data.header)), ['Nombres', 'Cédula', 'Teléfono', 'Servicios']);
+    assert.deepEqual(JSON.parse(JSON.stringify(data.body[0])), ['Persona', '00123456', '04120000000', "'=1+1"]);
+    assert.equal(data.headerStructure[0].length, 4);
+    assert.equal(data.headerStructure[0][1].colSpan, 1);
+    assert.equal(data.footerStructure.length, 0);
+});
+
+test('Excel rejects malformed full-column metadata and always restores the buttons', async () => {
+    for (const columns of [null, [], [{key: 'name'}], [{key: 'name', label: 'A'}, {key: 'name', label: 'B'}]]) {
+        const {run, state} = harness({columns, rows: [{name: 'Persona'}]});
+        await run('excel');
+        assert.equal(state.exports.length, 0);
+        assert.equal(state.enabled, 1);
+        assert.deepEqual(state.notifications, ['error']);
+    }
+});
 
 test('exports serialize multiple periods separately, including clearing all periods', async () => {
     for (const periods of [['2026-08', '2026-09', 'unassigned'], []]) {

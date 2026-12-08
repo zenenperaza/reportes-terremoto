@@ -12,10 +12,10 @@ use Symfony\Component\HttpFoundation\StreamedResponse;
 
 class ReportDataTable
 {
-    public static function columns(User $user): array
+    public static function columns(User $user, bool $forExcel = false): array
     {
         $names = ['date', 'reporter', 'created'];
-        if ($user->isAdministrator()) {
+        if ($user->isAdministrator() || ($forExcel && $user->canExportBeneficiaryPersonalData())) {
             array_push($names, 'full_name', 'national_id', 'phone');
         }
         array_push($names, 'age', 'location', 'project', 'indicator', 'activity', 'services', 'service_count', 'recurrent', 'reported');
@@ -111,15 +111,17 @@ class ReportDataTable
             'report.actividadIndicador.actividad', 'report.serviciosActividad.servicio']);
 
         if ($request->filled('export_type')) {
+            $fullExcel = $request->input('export_type') === 'excel' && $user->canExportBeneficiaryPersonalData();
+            $exportColumns = $request->input('export_type') === 'excel' ? self::excelColumns($user) : null;
             // Same filters/order/permissions as the table, without its LIMIT/OFFSET.
             // Hydrate in batches so the server need not load the entire export at once.
-            return response()->stream(function () use ($query, $user): void {
-                DB::transaction(function () use ($query, $user): void {
-                    echo '{"data":[';
+            return response()->stream(function () use ($query, $user, $fullExcel, $exportColumns): void {
+                DB::transaction(function () use ($query, $user, $fullExcel, $exportColumns): void {
+                    echo $exportColumns === null ? '{"data":[' : '{"export_columns":'.json_encode($exportColumns, JSON_THROW_ON_ERROR).',"data":[';
                     $first = true;
                     foreach ($query->lazy(500) as $beneficiary) {
                         if (! $first) echo ',';
-                        $row = $this->row($beneficiary, $user, false);
+                        $row = $this->row($beneficiary, $user, false, $fullExcel);
                         unset($row['actions']);
                         echo json_encode($row, JSON_THROW_ON_ERROR | JSON_INVALID_UTF8_SUBSTITUTE);
                         $first = false;
@@ -140,7 +142,18 @@ class ReportDataTable
         ])->header('Cache-Control', 'private, no-store');
     }
 
-    private function row(Beneficiary $beneficiary, User $user, bool $includeActions = true): array
+    public static function excelColumns(User $user): array
+    {
+        $labels = ['date' => 'Fecha atención', 'reporter' => 'Registrado por', 'created' => 'Fecha registro',
+            'full_name' => 'Nombres', 'national_id' => 'Cédula', 'phone' => 'Teléfono', 'age' => 'Edad / sexo',
+            'location' => 'Ubicación', 'project' => 'Proyecto', 'indicator' => 'Indicadores', 'activity' => 'Actividades',
+            'services' => 'Servicios', 'service_count' => 'N.º de servicios', 'recurrent' => 'Recurrente', 'reported' => 'Reportado'];
+
+        return array_values(array_map(fn ($column) => ['key' => $column['data'], 'label' => $labels[$column['data']]],
+            array_filter(self::columns($user, true), fn ($column) => $column['data'] !== 'actions')));
+    }
+
+    private function row(Beneficiary $beneficiary, User $user, bool $includeActions = true, bool $fullExcel = false): array
     {
         $report = $beneficiary->report;
         $indicator = $report->indicadorProyecto?->indicador;
@@ -150,7 +163,7 @@ class ReportDataTable
             'reporter' => e($report->reporter_first_name.' '.$report->reporter_last_name).'<br><small>'.e($report->organization).'</small>',
             'created' => e($beneficiary->created_at->format('d/m/Y')).'<br><small>'.e($beneficiary->created_at->format('h:i A')).'</small>',
         ];
-        if ($user->isAdministrator()) {
+        if ($user->isAdministrator() || $fullExcel) {
             $row += ['full_name' => e($beneficiary->full_name), 'national_id' => e($beneficiary->national_id ?: 'Sin cédula'), 'phone' => e($beneficiary->phone ?: 'Sin teléfono')];
         }
         $row += [

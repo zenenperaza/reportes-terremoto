@@ -80,8 +80,21 @@ class ReverseGeocoder
             return null;
         }
 
-        return $this->nameMatches($stateName, $stateCandidates)
+        return $this->stateNameMatches($stateName, $stateCandidates)
             && $this->nameMatches($municipalityName, $municipalityCandidates);
+    }
+
+    /** @param array<int, string> $candidates */
+    private function stateNameMatches(string $name, array $candidates): bool
+    {
+        // El proveedor puede conservar el nombre anterior de La Guaira.
+        // Esta equivalencia solo aplica al estado, nunca a los municipios.
+        $canonicalName = fn (string $value): string => match ($this->normalizeLocationName($value)) {
+            'vargas' => 'la guaira',
+            default => $this->normalizeLocationName($value),
+        };
+
+        return $this->nameMatches($canonicalName($name), array_map($canonicalName, $candidates));
     }
 
     /** @param array<string, mixed> $address

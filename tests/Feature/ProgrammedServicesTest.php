@@ -265,6 +265,7 @@ class ProgrammedServicesTest extends TestCase
         $this->assertSame(0, $xpath->query('//*[@id="sidebarConfiguration"]//a[@href="'.route('servicios-programados.index').'"]')->length);
         $this->assertSame(0, $xpath->query('//a[@aria-controls="sidebarConfiguration" and contains(concat(" ", normalize-space(@class), " "), " active ")]')->length);
         foreach (['reporter', 'coordinator'] as $role) {
+            Role::findByName($role, 'web')->revokePermissionTo(['ver informes por servicios', 'exportar informes por servicios excel']);
             $this->actingAs(User::factory()->create(['role' => $role]))->get(route('servicios-programados.index', ['vista' => 'resumen']))->assertForbidden();
             $this->get(route('servicios-programados.export', ['vista' => 'resumen']))->assertForbidden();
             $this->get(route('reports.index'))->assertOk()->assertDontSee('Informes por Servicios');

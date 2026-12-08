@@ -232,6 +232,12 @@ class User extends Authenticatable
         return $this->hasSystemPermission('administrar sistema') || $this->role === 'admin';
     }
 
+    /** Full Excel columns do not grant administrator status or a wider record scope. */
+    public function canExportBeneficiaryPersonalData(): bool
+    {
+        return $this->isAdministrator() || ($this->isCoordinator() && $this->can('exportar registros excel'));
+    }
+
     public function canMarkAsReported(): bool
     {
         return (bool) $this->can_mark_reported;

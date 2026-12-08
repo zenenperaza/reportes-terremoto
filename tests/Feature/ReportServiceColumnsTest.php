@@ -266,6 +266,15 @@ class ReportServiceColumnsTest extends TestCase
         foreach (['full_name', 'national_id', 'phone', 'actions'] as $field) {
             $this->assertArrayNotHasKey($field, $rows[0]);
         }
+        $excel = $this->getJson(route('reports.index', ['draw' => 0, 'export_type' => 'excel', 'start' => 100]))->assertOk();
+        $payload = json_decode($excel->streamedContent(), true, 512, JSON_THROW_ON_ERROR);
+        $this->assertCount(2, $payload['data']);
+        $this->assertSame('CEDULA-RESERVADA', $payload['data'][0]['national_id']);
+        $this->assertSame('TELEFONO-RESERVADO', $payload['data'][0]['phone']);
+        $this->assertSame('PERSONA RESERVADA DOS', $payload['data'][0]['full_name']);
+        $this->assertSame(\App\Services\ReportDataTable::excelColumns(User::factory()->create(['role' => 'admin'])), $payload['export_columns']);
+        $this->assertArrayNotHasKey('actions', $payload['data'][0]);
+        $this->assertFalse($coordinator->isAdministrator());
         $coordinator->roles()->first()->revokePermissionTo(['exportar registros excel', 'exportar registros pdf']);
         foreach (['excel', 'pdf'] as $format) {
             $this->actingAs($coordinator->fresh())->getJson(route('reports.index', ['draw' => 0, 'export_type' => $format]))->assertForbidden();

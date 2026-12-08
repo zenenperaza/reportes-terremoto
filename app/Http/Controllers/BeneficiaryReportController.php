@@ -141,7 +141,7 @@ class BeneficiaryReportController extends Controller
 
         $filters = $this->validatedFilters($request);
         $spreadsheet = new Spreadsheet;
-        $includePersonalData = $request->user()->isAdministrator();
+        $includePersonalData = $request->user()->canExportBeneficiaryPersonalData();
         $worksheet = $spreadsheet->getActiveSheet();
         $worksheet->setTitle('Beneficiarios');
 
@@ -588,7 +588,7 @@ class BeneficiaryReportController extends Controller
                 'export_reports.activity_details', 'export_reports.report_date', 'export_users.name as user_name',
                 'export_reports.reporter_first_name', 'export_reports.reporter_last_name', 'export_reports.reporting_period',
             ])
-            ->when($request->user()->isAdministrator(), fn (Builder $query) => $query->addSelect('beneficiaries.national_id', 'beneficiaries.full_name', 'beneficiaries.birth_date'))
+            ->when($request->user()->canExportBeneficiaryPersonalData(), fn (Builder $query) => $query->addSelect('beneficiaries.national_id', 'beneficiaries.full_name', 'beneficiaries.birth_date'))
             ->orderByDesc('export_reports.report_date')
             ->orderBy('export_states.name')
             ->orderBy('export_municipalities.name')
